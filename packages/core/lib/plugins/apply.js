@@ -12,7 +12,7 @@ import { initQuery } from '../sparql.js'
  * @param {import('node:events').EventEmitter} trifidEvents
  */
 const apply = async (server, globals, plugins, logger, templateEngine, instanceHostname, trifidEvents) => {
-  const { query: querySparql } = initQuery(logger, globals.endpoints, instanceHostname)
+  const { query: querySparql } = initQuery(logger, globals.endpoints, instanceHostname, globals.queryConcurrency)
 
   for (const plugin of plugins) {
     const name = plugin[0]

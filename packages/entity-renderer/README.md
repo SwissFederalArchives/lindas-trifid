@@ -173,3 +173,19 @@ npm run example-instance
 ```
 
 And go to http://localhost:3000/ to see the result.
+
+
+### Request deadlines
+
+`requestTimeout` limits an entire dereference, including waiting for query
+capacity (default: `30000` milliseconds). Configure it with a positive number.
+Client disconnects and deadlines cancel downstream queries and response bodies.
+The label loader's existing `timeout` aborts an individual batch; the first failed
+batch aborts its siblings and prevents later batches from starting. Label timeout
+failures return HTTP 504, rather than a misleading missing-resource response.
+Queue saturation returns HTTP 503. Healthy requests still fetch all label batches.
+
+The shared query budget is configured once using `globals.queryConcurrency` in
+Trifid core, including when multiple renderer plugins serve different hosts.
+This does not bound graph sizes or make HTML rendering stream; those are separate
+memory improvements.

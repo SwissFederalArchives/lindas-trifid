@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { metrics } from '@opentelemetry/api'
 import { parsers } from '@rdfjs/formats-common'
 import rdf from '@lindas/env'
-import { sparqlSerializeQuadStream, sparqlSupportedTypes, sparqlGetRewriteConfiguration } from '@lindas/trifid-core'
+import { sparqlSerializeQuadStream, sparqlSupportedTypes, sparqlGetRewriteConfiguration, createRequestAbort } from '@lindas/trifid-core'
 
 import { defaultConfiguration, triplestorePresets } from './lib/config.js'
 import { getAcceptHeader } from './lib/headers.js'
@@ -70,7 +70,7 @@ const fixContentTypeHeader = (contentType) => {
 }
 
 const factory = async (trifid) => {
-  const { render, logger, config, query } = trifid
+  const { render, logger, config, query: querySparql } = trifid
 
   // Apply triplestore backend preset if specified
   let presetConfig = {}
@@ -84,12 +84,14 @@ const factory = async (trifid) => {
 
   // Merge: defaults -> preset -> explicit config
   const mergedConfig = { ...defaultConfiguration, ...presetConfig, ...config }
-  const entityRenderer = createEntityRenderer({ options: config, logger, query })
+  const entityRenderer = createEntityRenderer({ options: config, logger, query: querySparql })
   const metadataProvider = createMetadataProvider({ options: config })
 
   const { path, ignorePaths, rewrite: rewriteConfigValue, datasetBaseUrl: datasetBaseUrlValue, allowEndpointSwitch: allowEndpointSwitchConfigValue } = config
   const allowEndpointSwitch = `${allowEndpointSwitchConfigValue}` === 'true'
   const rewriteResults = `${config.rewriteResults}` !== 'false'
+  const requestTimeout = Number(config.requestTimeout ?? 30000)
+  if (!Number.isFinite(requestTimeout) || requestTimeout <= 0) throw new Error('requestTimeout must be positive')
   const entityTemplatePath = path || `${currentDir}/views/render.hbs`
   const datasetBaseUrls = checkDatasetBaseUrl(logger, datasetBaseUrlValue)
 
@@ -144,7 +146,11 @@ const factory = async (trifid) => {
        * @param {import('fastify').FastifyRequest & { session: Map<string, any> }} request Request.
        * @param {import('fastify').FastifyReply} reply Reply.
        */
-      const handler = async (request, reply) => {
+      const handler = async (request, reply, signal) => {
+        const query = (sparql, options) => {
+          signal.throwIfAborted()
+          return querySparql(sparql, { ...options, signal })
+        }
         const currentPath = request.url.split('?')[0]
         // Check if it is a path that needs to be ignored (check of type is already done at the load of the plugin)
         if (ignoredPaths.includes(currentPath)) {
@@ -184,7 +190,7 @@ const factory = async (trifid) => {
         let rewriteValue
         let datasetBaseUrl
         let isContainer
-        for (const [_key, value] of dbu) {
+        for (const value of dbu.values()) {
           if (iri !== undefined) {
             break
           }
@@ -211,15 +217,15 @@ const factory = async (trifid) => {
         const rewriteOutput = rewriteValue && rewriteResults
         const rewriteResponse = rewriteOutput
           ? [
-            ...additionalRewrites.map(({ find, replace }) => {
-              if (!replace) {
-                return { find, replace: iriOrigin(iriUrlString) }
-              } else {
-                return { find, replace }
-              }
-            }),
-            { find: datasetBaseUrl, replace: iriOrigin(iriUrlString) },
-          ]
+              ...additionalRewrites.map(({ find, replace }) => {
+                if (!replace) {
+                  return { find, replace: iriOrigin(iriUrlString) }
+                } else {
+                  return { find, replace }
+                }
+              }),
+              { find: datasetBaseUrl, replace: iriOrigin(iriUrlString) },
+            ]
           : []
 
         // If the IRI is not found, we return a 404
@@ -366,6 +372,7 @@ const factory = async (trifid) => {
                   logger.debug(`Enriched ${enrichedCount}/${dataset.size} quads with named graph info`)
                 }
               } catch (err) {
+                if (signal.aborted || err.statusCode === 503) throw err
                 logger.warn(`Failed to enrich dataset with named graph: ${err.message}`)
               }
             }
@@ -405,9 +412,11 @@ const factory = async (trifid) => {
               // Canonical result terms must be queried unchanged, including other namespaces.
               replaceIri: rewriteOutput ? replaceIri : (value) => value,
               headers: queryHeaders,
+              signal,
               entityRoot: rewriteOutput ? iri.replace(datasetBaseUrl, iriOrigin(iriUrlString)) : iri,
             },
           )
+          signal.throwIfAborted()
           const metadata = await metadataProvider(request, { dataset })
           const jsonldSerialized = await sparqlSerializeQuadStream(dataset.toStream(), 'application/ld+json')
 
@@ -421,6 +430,7 @@ const factory = async (trifid) => {
             config,
           }))
         } catch (e) {
+          if (signal.aborted || e.name === 'TimeoutError' || e.statusCode === 503) throw e
           logger.error(e)
           reply.callNotFound()
           return reply
@@ -428,7 +438,24 @@ const factory = async (trifid) => {
 
         return reply
       }
-      return handler
+      return async (request, reply) => {
+        const scope = createRequestAbort(request, reply, requestTimeout)
+        try {
+          scope.signal.throwIfAborted()
+          return await handler(request, reply, scope.signal)
+        } catch (error) {
+          const reason = scope.signal.reason || error
+          if (reason.name === 'AbortError' || reply.raw?.destroyed) {
+            reply.hijack?.()
+            return
+          }
+          const status = reason.statusCode || 502
+          if (status >= 500) logger.warn(`Dereferencing failed: ${reason.message}`)
+          return reply.status(status).send(status === 504 ? 'Dereferencing timed out' : 'SPARQL service unavailable')
+        } finally {
+          scope.dispose()
+        }
+      }
     },
   }
 }
