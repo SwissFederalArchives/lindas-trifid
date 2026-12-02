@@ -1,6 +1,7 @@
 name: Run Tests
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - "**"
@@ -34,6 +35,9 @@ jobs:
 
       - name: Run tests
         run: npm run test
+
+      - name: Check release workflow dispatches
+        run: node --test .github/scripts/dispatch-release-workflows.test.mjs
 
       - name: Check JSON-LD compatibility
         run: node --test packages/core/test/sparql-jsonld.test.js packages/iiif/test/jsonld-compatibility.test.js

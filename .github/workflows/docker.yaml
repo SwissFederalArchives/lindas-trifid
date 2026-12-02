@@ -1,12 +1,16 @@
 name: Build and push Docker image
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - "trifid@*.*.*"
+      - "@lindas/trifid@*.*.*"
 
 jobs:
   docker:
+    # Manual dispatches must also target a Trifid package tag.
+    if: startsWith(github.ref, 'refs/tags/trifid@') || startsWith(github.ref, 'refs/tags/@lindas/trifid@')
     runs-on: ubuntu-latest
 
     permissions:
