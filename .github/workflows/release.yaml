@@ -54,7 +54,7 @@ jobs:
         run: |
           ref=$(gh pr view "$PULL_REQUEST_NUMBER" --json headRefName --jq .headRefName)
           gh workflow run test.yaml --ref "$ref"
-          gh workflow run codeql.yaml --ref "$ref"
+          gh workflow run codeql.yaml --ref "$ref" -f pull_request_number="$PULL_REQUEST_NUMBER"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
