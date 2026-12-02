@@ -4,4 +4,4 @@
 "@lindas/trifid-plugin-sparql-proxy": patch
 ---
 
-Cancel dereferencing queries and response bodies on client disconnects and deadlines. Share a bounded query budget across plugins and stop pending label batches when one fails, instead of dispatching more backend work after a timeout.
+Cancel dereferencing queries and response bodies on client disconnects and deadlines. Stop pending label batches and cancel active siblings when one fails, instead of dispatching more backend work after a timeout. Preserve existing scheduling for unrelated plugin queries; no shared instance-wide query queue is added.

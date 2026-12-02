@@ -177,15 +177,15 @@ And go to http://localhost:3000/ to see the result.
 
 ### Request deadlines
 
-`requestTimeout` limits an entire dereference, including waiting for query
-capacity (default: `30000` milliseconds). Configure it with a positive number.
+`requestTimeout` limits an entire dereference (default: `30000` milliseconds).
+Configure it with a positive number appropriate for the backend and proxy.
 Client disconnects and deadlines cancel downstream queries and response bodies.
-The label loader's existing `timeout` aborts an individual batch; the first failed
-batch aborts its siblings and prevents later batches from starting. Label timeout
-failures return HTTP 504, rather than a misleading missing-resource response.
-Queue saturation returns HTTP 503. Healthy requests still fetch all label batches.
+The label loader's existing `timeout` aborts an individual dispatched batch;
+the first failed batch aborts its siblings and prevents later batches from
+starting. Label timeout failures return HTTP 504, rather than a misleading
+missing-resource response. Healthy requests still fetch all label batches.
 
-The shared query budget is configured once using `globals.queryConcurrency` in
-Trifid core, including when multiple renderer plugins serve different hosts.
-This does not bound graph sizes or make HTML rendering stream; those are separate
-memory improvements.
+The fixed worker count is per request, configured by `labelLoader.concurrency`.
+There is no shared core query queue or new `globals.queryConcurrency` setting.
+This does not bound total concurrent requests, graph sizes, or synchronous HTML
+rendering; those require separate capacity controls and memory improvements.

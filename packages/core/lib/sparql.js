@@ -5,8 +5,7 @@ import formats from '@rdfjs-elements/formats-pretty'
 import ParsingClient from 'sparql-http-client/ParsingClient.js'
 import SimpleClient from 'sparql-http-client/SimpleClient.js'
 import ResultParser from 'sparql-http-client/ResultParser.js'
-import { finished, pipeline } from 'node:stream'
-import { createQueryLimiter } from './queryLimiter.js'
+import { pipeline } from 'node:stream'
 
 /**
  * Supported types for the serialization.
@@ -340,8 +339,7 @@ export const generateClient = (sparqlEndpoint, optionsForClient) => {
  * @param {string} instanceHostname Instance hostname, used to resolve relative URLs.
  * @returns {{endpoints: Record<string, SPARQLClient>, query: (pluginLogger: import('pino').Logger) => import('../types/index.js').TrifidQuery}} Query function.
  */
-export const initQuery = (logger, configuredEndpoints = {}, instanceHostname, concurrency = 8) => {
-  const limiter = createQueryLimiter(concurrency)
+export const initQuery = (logger, configuredEndpoints = {}, instanceHostname) => {
   const endpoints = Object.fromEntries(Object.entries(configuredEndpoints).map(([name, options]) => {
     logger.debug(`Configured following SPARQL endpoint: ${name}`)
     const { url: endpointUrl, ...otherOptions } = options
@@ -365,24 +363,10 @@ export const initQuery = (logger, configuredEndpoints = {}, instanceHostname, co
       throw new Error(`Unknown SPARQL endpoint: ${endpoint}`)
     }
 
-    const release = await limiter.acquire(otherOptions.signal)
-    try {
-      const result = await endpoints[endpoint].query(query, otherOptions)
-      if (result && typeof result === 'object' && 'response' in result) {
-        // A graph query owns its slot until its body ends, errors or closes,
-        // not merely until the upstream sends response headers.
-        const cleanup = finished(result.response, { readable: true, writable: false }, () => {
-          cleanup()
-          release()
-        })
-      } else {
-        release()
-      }
-      return result
-    } catch (error) {
-      release()
-      throw error
-    }
+    // Scheduling remains the caller's responsibility. A shared limiter here
+    // couples unrelated plugins/endpoints and charges queue time to callers'
+    // execution deadlines. Cancellation still reaches fetch and response bodies.
+    return await endpoints[endpoint].query(query, otherOptions)
   }
 
   return {

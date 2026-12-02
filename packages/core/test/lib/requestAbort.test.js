@@ -2,32 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createQueryLimiter } from '../../lib/queryLimiter.js'
 import { createRequestAbort } from '../../lib/requestAbort.js'
-
-test('one query budget limits active work and removes aborted waiters', async () => {
-  const limiter = createQueryLimiter(1)
-  const release = await limiter.acquire()
-  const controller = new AbortController()
-  const queued = limiter.acquire(controller.signal)
-  controller.abort(new Error('gone'))
-  await assert.rejects(queued, /gone/)
-  release()
-  const next = await limiter.acquire()
-  next()
-  next() // Releasing twice must not create an extra capacity slot.
-})
-
-test('a full queue applies backpressure without starting more work', async () => {
-  const limiter = createQueryLimiter(1)
-  const release = await limiter.acquire()
-  const controller = new AbortController()
-  const queued = Array.from({ length: 8 }, () => limiter.acquire(controller.signal))
-  await assert.rejects(limiter.acquire(), { statusCode: 503 })
-  controller.abort()
-  await Promise.allSettled(queued)
-  release()
-})
 
 test('a completed HTTP response releases listeners without aborting', () => {
   const request = { raw: new EventEmitter() }

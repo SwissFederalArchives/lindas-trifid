@@ -4,8 +4,12 @@ import { EventEmitter } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import factory from '../index.js'
 const setup = async (query) => {
-  const plugin = await factory({ config: { rewrite: false, datasetBaseUrl: '', requestTimeout: 15 }, query,
-    logger: { debug () {}, info () {}, warn () {}, error () {} }, render: async () => '' })
+  const plugin = await factory({
+    config: { rewrite: false, datasetBaseUrl: '', requestTimeout: 15 },
+    query,
+    logger: { debug () {}, info () {}, warn () {}, error () {} },
+    render: async () => ''
+  })
   const request = { url: '/entity', protocol: 'https', hostname: 'example.org', headers: {}, cookies: {}, query: {}, session: new Map(), raw: new EventEmitter() }
   const result = { status: 200, body: undefined, hijacked: false }
   const reply = { raw: new EventEmitter(), status (s) { result.status = s; return this }, send (body) { result.body = body; return this }, hijack () { result.hijacked = true } }
@@ -34,7 +38,7 @@ test('a disconnected caller cancels ASK without attempting a response', async ()
   assert.equal(result.hijacked, true)
 })
 
-test('queue saturation is 503 rather than a missing resource', async () => {
+test('an upstream capacity error is 503 rather than a missing resource', async () => {
   const { handler, request, reply, result } = await setup(async () => { throw Object.assign(new Error('full'), { statusCode: 503 }) })
   await handler(request, reply)
   assert.equal(result.status, 503)
