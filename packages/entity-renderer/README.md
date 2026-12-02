@@ -177,8 +177,11 @@ And go to http://localhost:3000/ to see the result.
 
 ### Request deadlines
 
-`requestTimeout` limits an entire dereference (default: `30000` milliseconds).
-Configure it with a positive number appropriate for the backend and proxy.
+`requestTimeout` optionally limits an entire dereference, in milliseconds.
+The default is `0` (no additional Trifid deadline), preserving backend/proxy
+timeouts. Set a positive value only when an explicit overall budget is wanted;
+zero disables it. For example, a GraphDB three-minute query limit is not a
+three-minute budget for an HTML page, which may issue several queries.
 Client disconnects and deadlines cancel downstream queries and response bodies.
 The label loader's existing `timeout` aborts an individual dispatched batch;
 the first failed batch aborts its siblings and prevents later batches from

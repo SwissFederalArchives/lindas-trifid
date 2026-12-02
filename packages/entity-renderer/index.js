@@ -90,8 +90,8 @@ const factory = async (trifid) => {
   const { path, ignorePaths, rewrite: rewriteConfigValue, datasetBaseUrl: datasetBaseUrlValue, allowEndpointSwitch: allowEndpointSwitchConfigValue } = config
   const allowEndpointSwitch = `${allowEndpointSwitchConfigValue}` === 'true'
   const rewriteResults = `${config.rewriteResults}` !== 'false'
-  const requestTimeout = Number(config.requestTimeout ?? 30000)
-  if (!Number.isFinite(requestTimeout) || requestTimeout <= 0) throw new Error('requestTimeout must be positive')
+  const requestTimeout = Number(config.requestTimeout ?? 0)
+  if (!Number.isFinite(requestTimeout) || requestTimeout < 0) throw new Error('requestTimeout must be non-negative')
   const entityTemplatePath = path || `${currentDir}/views/render.hbs`
   const datasetBaseUrls = checkDatasetBaseUrl(logger, datasetBaseUrlValue)
 

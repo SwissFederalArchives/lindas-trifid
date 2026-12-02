@@ -3,16 +3,16 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import factory from '../index.js'
-const setup = async (query) => {
+const setup = async (query, config = {}) => {
   const plugin = await factory({
-    config: { rewrite: false, datasetBaseUrl: '', requestTimeout: 15 },
+    config: { rewrite: false, datasetBaseUrl: '', requestTimeout: 15, ...config },
     query,
     logger: { debug () {}, info () {}, warn () {}, error () {} },
     render: async () => ''
   })
   const request = { url: '/entity', protocol: 'https', hostname: 'example.org', headers: {}, cookies: {}, query: {}, session: new Map(), raw: new EventEmitter() }
   const result = { status: 200, body: undefined, hijacked: false }
-  const reply = { raw: new EventEmitter(), status (s) { result.status = s; return this }, send (body) { result.body = body; return this }, hijack () { result.hijacked = true } }
+  const reply = { callNotFound () { result.status = 404; return this }, raw: new EventEmitter(), status (s) { result.status = s; return this }, send (body) { result.body = body; return this }, hijack () { result.hijacked = true } }
   return { handler: await plugin.routeHandler(), request, reply, result }
 }
 
@@ -42,4 +42,39 @@ test('an upstream capacity error is 503 rather than a missing resource', async (
   const { handler, request, reply, result } = await setup(async () => { throw Object.assign(new Error('full'), { statusCode: 503 }) })
   await handler(request, reply)
   assert.equal(result.status, 503)
+})
+
+for (const requestTimeout of [undefined, 0]) {
+  test(`no implicit deadline when requestTimeout is ${requestTimeout}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let observed
+    let finish
+    const { handler, request, reply, result } = await setup(async (_query, { signal }) => {
+      observed = signal
+      return new Promise(resolve => { finish = resolve })
+    }, { requestTimeout })
+    const work = handler(request, reply)
+    t.mock.timers.tick(180001)
+    assert.equal(observed.aborted, false)
+    finish(false)
+    await work
+    assert.equal(result.status, 404)
+    assert.equal(request.raw.listenerCount('aborted'), 0)
+  })
+}
+
+test('an explicit three-minute deadline is honoured exactly', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let observed
+  const { handler, request, reply, result } = await setup(async (_query, { signal }) => {
+    observed = signal
+    await new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+  }, { requestTimeout: 180000 })
+  const work = handler(request, reply)
+  t.mock.timers.tick(179999)
+  assert.equal(observed.aborted, false)
+  t.mock.timers.tick(1)
+  await work
+  assert.equal(result.status, 504)
+  assert.equal(observed.reason.name, 'TimeoutError')
 })
