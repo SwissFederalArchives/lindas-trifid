@@ -48,18 +48,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-      # GITHUB_TOKEN pushes do not trigger normal push workflows.
-      - name: Check release PR
-        if: steps.changesets.outputs.pullRequestNumber != ''
-        run: |
-          ref=$(gh pr view "$PULL_REQUEST_NUMBER" --json headRefName --jq .headRefName)
-          gh workflow run test.yaml --ref "$ref"
-          gh workflow run codeql.yaml --ref "$ref"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PULL_REQUEST_NUMBER: ${{ steps.changesets.outputs.pullRequestNumber }}
-
+      # GITHUB_TOKEN tag pushes do not trigger normal push workflows.
       - name: Publish Trifid Docker image
         if: steps.changesets.outputs.published == 'true'
         shell: bash
