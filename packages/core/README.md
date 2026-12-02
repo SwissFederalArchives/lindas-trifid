@@ -10,7 +10,8 @@ If you want a out of the box solution check [`trifid`](https://www.npmjs.com/pac
 
 ### Query cancellation
 
-Core provides `request.signal` to plugins. Forward it to downstream `fetch` calls
+Core provides `request.trifidSignal` to plugins. This namespaced property does
+not overwrite Fastify’s native, read-only `request.signal`. Forward it to downstream `fetch` calls
 and pass `{ signal }` when using the plugin `query` function. It aborts on client
 disconnect and is cleaned up after a normal response. It does not set a deadline
 or a shared concurrency limit for arbitrary plugin SPARQL queries. Returned graph
