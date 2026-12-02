@@ -1,5 +1,21 @@
 # @zazuko/trifid-plugin-sparql-proxy
 
+## 7.1.3
+
+### Patch Changes
+
+- c4feb8d: Cancel dereferencing queries and response bodies on client disconnects and deadlines. Stop pending label batches and cancel active siblings when one fails, instead of dispatching more backend work after a timeout. Preserve existing scheduling for unrelated plugin queries; no shared instance-wide query queue is added.
+
+  Overall dereferencing deadlines are opt-in (`requestTimeout`, default `0`), preserving existing backend/proxy timeouts. Client disconnect and per-label timeout cancellation remain enabled.
+
+  Expose request cancellation as `request.trifidSignal` without decorating or assigning Fastify’s native `request.signal`.
+
+- Updated dependencies [c4feb8d]
+- Updated dependencies [392b3e2]
+- Updated dependencies [4f7cc23]
+- Updated dependencies [61467bf]
+  - @lindas/trifid-core@7.1.7
+
 ## 3.0.6
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # trifid-handler-fetch
 
+## 7.1.3
+
+### Patch Changes
+
+- c83e25d: Update Oxigraph from 0.4.11 to 0.5.2 for the in-memory RDF store used by the fetch handler.
+- 38a76d9: Update UUID to 14.0.3 for fetch handler query identifiers.
+
 ## 4.0.1
 
 ### Patch Changes
