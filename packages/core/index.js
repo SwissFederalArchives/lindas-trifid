@@ -22,6 +22,8 @@ import pluginsAssembler from './lib/plugins/assembler.js'
 import applyPlugins from './lib/plugins/apply.js'
 import templateEngine from './lib/templateEngine.js'
 import { errorsHandler, notFoundHandler } from './lib/handlers/index.js'
+import { createRequestAbort } from './lib/requestAbort.js'
+export { createRequestAbort } from './lib/requestAbort.js'
 
 // Export some useful functions to work with SPARQL
 export {
@@ -118,16 +120,18 @@ const trifid = async (config, additionalPlugins = {}) => {
   /** @type {Map<string, any>} */
   const trifidLocals = new Map()
   server.decorate('locals', trifidLocals)
+  server.decorateRequest('trifidSignal', null)
 
   /**
    * Handler to add a session to the request.
    *
-   * @param {import('fastify').FastifyRequest & { session: Map<string, any> }} request Request.
-   * @param {import('fastify').FastifyReply} _reply Reply.
+   * @param {import('fastify').FastifyRequest & { session: Map<string, any>, trifidSignal: AbortSignal }} request Request.
+   * @param {import('fastify').FastifyReply} reply Reply.
    * @param {import('fastify').DoneFuncWithErrOrRes} done Done.
    */
-  const addSessionHandler = (request, _reply, done) => {
+  const addSessionHandler = (request, reply, done) => {
     request.session = new Map()
+    request.trifidSignal = createRequestAbort(request, reply).signal
     done()
   }
   server.addHook('onRequest', addSessionHandler)

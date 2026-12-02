@@ -38,6 +38,20 @@ jobs:
       - name: Check JSON-LD compatibility
         run: node --test packages/core/test/sparql-jsonld.test.js packages/iiif/test/jsonld-compatibility.test.js
 
+      - name: Check request cancellation and renderer regressions
+        env:
+          OTEL_SDK_DISABLED: "true"
+        run: >-
+          node --test --test-concurrency=2
+          packages/core/test/request-signal.test.js
+          packages/core/test/lib/*.test.js
+          packages/entity-renderer/test/base.test.js
+          packages/entity-renderer/test/headers.test.js
+          packages/entity-renderer/test/rewrite-results.test.js
+          packages/entity-renderer/test/cancellation.test.js
+          packages/entity-renderer/test/contention.test.js
+          packages/entity-renderer/test/deadline.test.js
+
       - name: Check SPEX assets and security
         run: node --test packages/spex/test/*.test.js
 

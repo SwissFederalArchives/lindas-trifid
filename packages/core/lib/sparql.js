@@ -4,6 +4,8 @@ import replaceStream from 'string-replace-stream'
 import formats from '@rdfjs-elements/formats-pretty'
 import ParsingClient from 'sparql-http-client/ParsingClient.js'
 import SimpleClient from 'sparql-http-client/SimpleClient.js'
+import ResultParser from 'sparql-http-client/ResultParser.js'
+import { pipeline } from 'node:stream'
 
 /**
  * Supported types for the serialization.
@@ -210,6 +212,7 @@ export const getRewriteConfiguration = (value, datasetBaseUrl) => {
  * @property {boolean} [select] Is it a SELECT query?
  * @property {Record<string, string>} [headers] Headers to use in the request.
  * @property {Array<RewriteResponseOptions>} [rewriteResponse] Replace strings in the response.
+ * @property {AbortSignal} [signal] Cancel the query and its response body.
  */
 
 /**
@@ -222,13 +225,13 @@ export const getRewriteConfiguration = (value, datasetBaseUrl) => {
  * Generate a SPARQL client.
  *
  * @param {string} sparqlEndpoint The SPARQL endpoint URL.
- * @param {QueryOptions} options Options.
+ * @param {QueryOptions} optionsForClient Options.
  * @returns {SPARQLClient} The SPARQL client.
  */
-export const generateClient = (sparqlEndpoint, options) => {
+export const generateClient = (sparqlEndpoint, optionsForClient) => {
   const clients = {
-    parsing: new ParsingClient({ endpointUrl: sparqlEndpoint, ...options }),
-    simple: new SimpleClient({ endpointUrl: sparqlEndpoint, ...options }),
+    parsing: new ParsingClient({ endpointUrl: sparqlEndpoint, ...optionsForClient }),
+    simple: new SimpleClient({ endpointUrl: sparqlEndpoint, ...optionsForClient }),
   }
 
   /**
@@ -238,17 +241,42 @@ export const generateClient = (sparqlEndpoint, options) => {
    * @returns {Promise<QueryResult | Array<import('sparql-http-client/ResultParser.js').ResultRow> | boolean>} The quad stream or boolean for ASK queries.
    */
   const query = async (query, options = {}) => {
+    const signal = options.signal
+    signal?.throwIfAborted()
+    // sparql-http-client drops unknown query options, including signal. Inject
+    // it into a per-call fetch instead of mutating a shared client's transport.
+    const fetch = clients.simple.fetch
+    const cancellableOptions = signal && {
+      endpointUrl: sparqlEndpoint,
+      ...optionsForClient,
+      fetch: (url, init) => fetch(url, { ...init, signal }),
+    }
+    const simple = signal ? new SimpleClient(cancellableOptions) : clients.simple
     const isAsk = options && options.ask
     const isSelect = options && options.select
     const headers = (options && options.headers) || {}
     const rewriteResponse = (options && options.rewriteResponse) || []
 
     if (isAsk) {
-      return await clients.parsing.query.ask(query, { headers })
+      const parsing = signal ? new ParsingClient(cancellableOptions) : clients.parsing
+      return await parsing.query.ask(query, { headers })
     }
 
     if (isSelect) {
-      const selectResults = await clients.parsing.query.select(query, { headers })
+      let selectResults
+      if (signal) {
+        const response = await simple.query.select(query, { headers })
+        if (!response.ok) {
+          /** @type {any} */ (response.body)?.destroy?.()
+          throw new Error(`SPARQL endpoint returned HTTP ${response.status}`)
+        }
+        const parser = new ResultParser({ factory: clients.parsing.factory })
+        pipeline(response.body, parser, () => {})
+        selectResults = []
+        for await (const row of parser) selectResults.push(row)
+      } else {
+        selectResults = await clients.parsing.query.select(query, { headers })
+      }
       const replacedSelectResults = selectResults.map((row) => {
         for (const key in row) {
           if (!Object.prototype.hasOwnProperty.call(row, key) || !row[key].value) {
@@ -270,17 +298,18 @@ export const generateClient = (sparqlEndpoint, options) => {
       return replacedSelectResults
     }
 
-    const result = await clients.simple.query.construct(query, { headers })
+    const result = await simple.query.construct(query, { headers })
+    if (!result.ok) {
+      /** @type {any} */ (result.body)?.destroy?.()
+      throw new Error(`SPARQL endpoint returned HTTP ${result.status}`)
+    }
     const contentType = result.headers.get('Content-Type') || 'application/n-triples'
     const body = result.body
 
     // Function to apply all replacements in sequence
     const applyReplacements = (stream, replacements) => {
-      let pipeline = stream
-      for (const replacement of replacements) {
-        pipeline = pipeline.pipe(replaceStream(replacement.find, replacement.replace))
-      }
-      return pipeline
+      if (!replacements.length) return stream
+      return pipeline([stream, ...replacements.map(({ find, replace }) => replaceStream(find, replace))], () => {})
     }
 
     return {
@@ -334,6 +363,9 @@ export const initQuery = (logger, configuredEndpoints = {}, instanceHostname) =>
       throw new Error(`Unknown SPARQL endpoint: ${endpoint}`)
     }
 
+    // Scheduling remains the caller's responsibility. A shared limiter here
+    // couples unrelated plugins/endpoints and charges queue time to callers'
+    // execution deadlines. Cancellation still reaches fetch and response bodies.
     return await endpoints[endpoint].query(query, otherOptions)
   }
 
