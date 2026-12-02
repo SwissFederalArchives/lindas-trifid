@@ -49,11 +49,27 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
       # GITHUB_TOKEN pushes do not trigger normal push workflows.
-      - name: Dispatch release checks or Docker publishing
-        if: steps.changesets.outputs.pullRequestNumber != '' || steps.changesets.outputs.published == 'true'
-        run: node .github/scripts/dispatch-release-workflows.mjs
+      - name: Check release PR
+        if: steps.changesets.outputs.pullRequestNumber != ''
+        run: |
+          ref=$(gh pr view "$PULL_REQUEST_NUMBER" --json headRefName --jq .headRefName)
+          gh workflow run test.yaml --ref "$ref"
+          gh workflow run codeql.yaml --ref "$ref"
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          RELEASE_PULL_REQUEST: ${{ steps.changesets.outputs.pullRequestNumber }}
-          RELEASE_PUBLISHED: ${{ steps.changesets.outputs.published }}
-          RELEASE_PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PULL_REQUEST_NUMBER: ${{ steps.changesets.outputs.pullRequestNumber }}
+
+      - name: Publish Trifid Docker image
+        if: steps.changesets.outputs.published == 'true'
+        shell: bash
+        run: |
+          printf '%s\n' "$PUBLISHED_PACKAGES" |
+            jq -r '.[] | select(.name == "@lindas/trifid" or .name == "trifid") | .name + "@" + .version' |
+            while IFS= read -r tag; do
+              gh workflow run docker.yaml --ref "$tag"
+            done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}
