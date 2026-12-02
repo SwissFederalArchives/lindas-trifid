@@ -1,5 +1,19 @@
 # trifid-core
 
+## 7.1.7
+
+### Patch Changes
+
+- c4feb8d: Cancel dereferencing queries and response bodies on client disconnects and deadlines. Stop pending label batches and cancel active siblings when one fails, instead of dispatching more backend work after a timeout. Preserve existing scheduling for unrelated plugin queries; no shared instance-wide query queue is added.
+
+  Overall dereferencing deadlines are opt-in (`requestTimeout`, default `0`), preserving existing backend/proxy timeouts. Client disconnect and per-label timeout cancellation remain enabled.
+
+  Expose request cancellation as `request.trifidSignal` without decorating or assigning Fastify’s native `request.signal`.
+
+- 392b3e2: Update the bundled Roboto font assets to 5.3.0.
+- 4f7cc23: Update Lodash to 4.18.1, including security fixes and corrected modular builds.
+- 61467bf: Update AJV to 8.20.0 for configuration validation, including security fixes.
+
 ## 7.1.6
 
 ### Patch Changes
