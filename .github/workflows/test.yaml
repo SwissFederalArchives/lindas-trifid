@@ -51,6 +51,11 @@ jobs:
           packages/entity-renderer/test/cancellation.test.js
           packages/entity-renderer/test/contention.test.js
           packages/entity-renderer/test/deadline.test.js
+          packages/entity-renderer/test/label-store.test.js
+          packages/entity-renderer/test/stream-ntriples.test.js
+          packages/entity-renderer/test/collection-page.test.js
+          packages/entity-renderer/test/observation-download.test.js
+          packages/sparql-proxy/test/nquads.test.js
 
       - name: Check SPEX assets and security
         run: node --test packages/spex/test/*.test.js

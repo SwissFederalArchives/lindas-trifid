@@ -20,6 +20,7 @@ export const triplestorePresets = {
 }
 
 export const defaultConfiguration = {
+  collectionPagination: null,
   resourceNoSlash: true,
   resourceExistsQuery: 'ASK { <{{iri}}> ?p ?o }',
   resourceGraphQuery: 'DESCRIBE <{{iri}}>',

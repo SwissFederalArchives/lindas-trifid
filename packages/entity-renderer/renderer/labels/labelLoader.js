@@ -23,6 +23,7 @@ class LabelLoader {
       logger,
       headers,
       signal,
+      operation = 'postUrlencoded',
     } = options
 
     this.query = query
@@ -36,6 +37,7 @@ class LabelLoader {
     this.concurrency = concurrency || 2
     this.timeout = timeout || 1000
     this.signal = signal
+    this.operation = operation
     this.logger = logger
   }
 
@@ -62,23 +64,20 @@ class LabelLoader {
   }
 
   getTermsWithoutLabel (pointer) {
+    const candidates = rdf.termSet()
+    for (const quad of pointer.dataset) {
+      if (quad.subject.termType === 'NamedNode') candidates.add(quad.subject)
+      if (quad.predicate.termType === 'NamedNode') candidates.add(quad.predicate)
+      if (quad.object.termType === 'NamedNode') candidates.add(quad.object)
+    }
     const result = rdf.termSet()
-    pointer.dataset.map((quad) => {
-      if (this.labelFilter(pointer, quad.subject)) {
-        result.add(quad.subject)
-      }
-      if (this.labelFilter(pointer, quad.predicate)) {
-        result.add(quad.predicate)
-      }
-      if (this.labelFilter(pointer, quad.object)) {
-        result.add(quad.object)
-      }
-      return quad
-    })
+    for (const term of candidates) {
+      if (this.labelFilter(pointer, term)) result.add(term)
+    }
     return result
   }
 
-  async fetchLabels (iris, signal) {
+  async fetchLabels (iris, signal, target) {
     const uris = iris.map((x) => `<${this.replaceIri(x.value)}> `).join(' ')
     this.logger?.debug(`Fetching labels for terms without label: ${uris}`)
     const response = await this.query(`
@@ -91,15 +90,27 @@ CONSTRUCT {
     ?uri schema:name ?label
     VALUES ?uri { ${uris} }
   }
-}`, { ask: false, rewriteResponse: this.rewriteResponse, headers: this.headers, signal })
+}`, { ask: false, rewriteResponse: this.rewriteResponse, headers: this.headers, signal, operation: this.operation })
     // Make sure the Content-Type is lower case and without parameters (e.g. charset)
     const fixedContentType = response.contentType.split(';')[0].trim().toLocaleLowerCase()
     const quadStream = parsers.import(fixedContentType, response.response)
+    if (target) {
+      // Stage only one batch per worker. Commit after complete parsing so failed
+      // bodies never publish partial labels. No batch RDF indexes are retained.
+      const quads = []
+      for await (const quad of quadStream) {
+        signal?.throwIfAborted()
+        quads.push(quad)
+      }
+      signal?.throwIfAborted()
+      target.addAll(quads)
+      return
+    }
     const dataset = await rdf.dataset().import(quadStream)
     return dataset
   }
 
-  async tryFetchAll (pointer) {
+  async tryFetchAll (pointer, target) {
     const terms = [...this.getTermsWithoutLabel(pointer)]
     const controller = new AbortController()
     const signal = this.signal ? AbortSignal.any([this.signal, controller.signal]) : controller.signal
@@ -117,7 +128,8 @@ CONSTRUCT {
           // Timeout must abort the transport, not just release a promise slot.
           const batchSignal = AbortSignal.any([signal, batch.signal])
           batchSignal.throwIfAborted()
-          chunks.push(await this.fetchLabels(chunk, batchSignal))
+          const result = await this.fetchLabels(chunk, batchSignal, target)
+          if (!target) chunks.push(result)
           batchSignal.throwIfAborted()
         } catch (error) {
           failure ||= signal.reason || batch.signal.reason || error
