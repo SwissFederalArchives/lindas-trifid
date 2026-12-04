@@ -13,25 +13,17 @@ jobs:
     runs-on: ubuntu-latest
 
     permissions:
+      actions: write
       contents: write
       pull-requests: write
       id-token: write
 
     steps:
-      # This allow GitHub Actions to trigger the jobs for tags if needed
-      - name: Generate token
-        id: generate_token
-        uses: tibdex/github-app-token@v2
-        with:
-          app_id: ${{ secrets.GH_APP_ID }}
-          private_key: ${{ secrets.GH_PRIVATE_KEY }}
-
       - name: Checkout Repo
         uses: actions/checkout@v7
         with:
           # This makes Actions fetch all Git history so that Changesets can generate changelogs with the correct commits
           fetch-depth: 0
-          token: ${{ steps.generate_token.outputs.token }}
 
       - uses: actions/setup-node@v7
         with:
@@ -54,4 +46,19 @@ jobs:
           commit: "chore: release"
           title: "Merge to release"
         env:
-          GITHUB_TOKEN: ${{ steps.generate_token.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+
+      # GITHUB_TOKEN tag pushes do not trigger normal push workflows.
+      - name: Publish Trifid Docker image
+        if: steps.changesets.outputs.published == 'true'
+        shell: bash
+        run: |
+          printf '%s\n' "$PUBLISHED_PACKAGES" |
+            jq -r '.[] | select(.name == "@lindas/trifid" or .name == "trifid") | .name + "@" + .version' |
+            while IFS= read -r tag; do
+              gh workflow run docker.yaml --ref "$tag"
+            done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}

@@ -6,3 +6,18 @@ Just the core parts of Trifid (plugin loader, config handler, ...).
 This package doesn't contain any handlers (SPARQL, file system, ...).
 
 If you want a out of the box solution check [`trifid`](https://www.npmjs.com/package/trifid/).
+
+
+### Query cancellation
+
+Core provides `request.trifidSignal` to plugins. This namespaced property does
+not overwrite Fastify’s native, read-only `request.signal`. Forward it to downstream `fetch` calls
+and pass `{ signal }` when using the plugin `query` function. It aborts on client
+disconnect and is cleaned up after a normal response. It does not set a deadline
+or a shared concurrency limit for arbitrary plugin SPARQL queries. Returned graph
+streams must still be consumed or destroyed by their caller.
+
+Renderer label work uses a fixed number of workers per request. A failed batch
+cancels its siblings and prevents later batches from starting. No instance-wide
+queue delays unrelated plugins or consumes label execution deadlines. Remote
+query cancellation can lag transport cancellation across HTTP hops.

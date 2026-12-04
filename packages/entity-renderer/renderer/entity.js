@@ -35,7 +35,7 @@ const toBoolean = (val) => {
  * Render HTML.
  */
 const createEntityRenderer = ({ options = {}, logger, query }) => {
-  return async (req, { dataset, rewriteResponse, replaceIri, entityRoot, headers }) => {
+  return async (req, { dataset, rewriteResponse, replaceIri, entityRoot, headers, signal }) => {
     const currentLanguage = req.session.get('currentLanguage') || req.session.get('defaultLanguage') || 'en'
     const rendererConfig = { ...DEFAULTS, ...options }
 
@@ -114,6 +114,7 @@ const createEntityRenderer = ({ options = {}, logger, query }) => {
         ...options.labelLoader,
         query,
         headers,
+        signal,
         replaceIri,
         rewriteResponse,
         logger,

@@ -208,7 +208,7 @@ const factory = async (trifid) => {
 
       /**
        * Route handler.
-       * @param {import('fastify').FastifyRequest<{ Querystring: QueryString, Body: RequestBody | string }> & { cookies: { endpointName?: string }, accepts: () => { type: (types: string[]) => string[] | string | false }} & { opentelemetry: () => import('@fastify/otel/types/types.d.ts').FastifyOtelRequestContext}} request Request.
+       * @param {import('fastify').FastifyRequest<{ Querystring: QueryString, Body: RequestBody | string }> & { cookies: { endpointName?: string }, accepts: () => { type: (types: string[]) => string[] | string | false }} & { trifidSignal?: AbortSignal, opentelemetry: () => import('@fastify/otel/types/types.d.ts').FastifyOtelRequestContext}} request Request.
        * @param {import('fastify').FastifyReply & { setCookie: (name: string, value: string, opts?: any) => {}, clearCookie: (name: string, opts?: any) => {}}} reply Reply.
        */
       const handler = async (request, reply) => {
@@ -330,6 +330,7 @@ const factory = async (trifid) => {
         }
 
         try {
+          request.trifidSignal?.throwIfAborted()
           let acceptHeader = request.headers.accept || 'application/sparql-results+json'
           if (request.query.format) {
             acceptHeader = options.formats[request.query.format] || acceptHeader
@@ -349,6 +350,7 @@ const factory = async (trifid) => {
           const start = performance.now()
           let response = await fetch(endpoint.endpointUrl, {
             method: 'POST',
+            signal: request.trifidSignal,
             headers,
             body: new URLSearchParams({ query }),
           })
@@ -388,6 +390,10 @@ const factory = async (trifid) => {
           proxyReply.send(responseStream)
           return proxyReply
         } catch (error) {
+          if (request.trifidSignal?.aborted) {
+            reply.hijack()
+            return
+          }
           logger.error('Error while querying the endpoint')
           logger.error(error)
           reply
