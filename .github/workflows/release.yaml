@@ -42,11 +42,10 @@ jobs:
         uses: changesets/action@v2
         with:
           # This expects you to have a script called release which does a build for your packages and calls changeset publish
-          publish: npm run release
-          commit: "chore: release"
-          title: "Merge to release"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+          publish-script: npm run release
+          commit-message: "chore: release"
+          pr-title: "Merge to release"
+          github-token: ${{ github.token }}
 
       # GITHUB_TOKEN tag pushes do not trigger normal push workflows.
       - name: Publish Trifid Docker image
@@ -61,4 +60,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs['published-packages'] }}
