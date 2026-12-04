@@ -1,5 +1,12 @@
 # trifid-plugin-graph-explorer
 
+## 7.1.3
+
+### Patch Changes
+
+- 9aa7fda: Update Graph Explorer to 1.3.1 with patched Lodash in its browser bundle.
+  Update YASGUI to 4.7.1 with the result-column title escaping fix.
+
 ## 3.0.1
 
 ### Patch Changes
