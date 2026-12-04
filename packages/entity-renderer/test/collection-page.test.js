@@ -1,0 +1,360 @@
+import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
+import { setTimeout as delay } from 'node:timers/promises'
+import { describe, test } from 'node:test'
+import rdf from '@lindas/env'
+import { parsers } from '@rdfjs/formats-common'
+import trifid from '@lindas/trifid-core'
+import { loadCollectionPage, supportsCollectionPages, collectionPaginationConfig, collectionStatusQuery, readCollectionStatus } from '../lib/collectionPage.js'
+import factory from '../index.js'
+
+const root = 'https://energy.ld.admin.ch/elcom/electricityprice/observation/'
+const memberProperty = rdf.namedNode('https://cube.link/observation')
+const setType = rdf.namedNode('https://cube.link/ObservationSet')
+const members = Array.from({ length: 8 }, (_, i) => `${root}${i}`)
+
+const fixture = ({ isSet = true, unsupported = false, collectionType = setType } = {}) => {
+  const calls = []
+  const query = async (sparql, options = {}) => {
+    calls.push({ sparql, options })
+    if (sparql.includes('AS ?isCollection')) return [{ exists: rdf.literal('true', rdf.ns.xsd.boolean), isCollection: rdf.literal(String(isSet), rdf.ns.xsd.boolean) }]
+    if (options.ask) return sparql.includes('!isIRI') ? unsupported : sparql.includes(`<${root}>`)
+    if (sparql.includes('SELECT DISTINCT ?type')) return isSet ? [{ type: collectionType }] : []
+    if (sparql.includes('SELECT ?member')) {
+      let candidates = [...members]
+      const filter = sparql.match(/FILTER\(STR\(\?member\) ([<>]) ("(?:\\.|[^"\\])*")\)/)
+      if (filter) {
+        const cursor = JSON.parse(filter[2])
+        candidates = candidates.filter(member => filter[1] === '>' ? member > cursor : member < cursor)
+      }
+      candidates.sort()
+      if (sparql.includes('DESC(?member)')) candidates.reverse()
+      return candidates.slice(0, Number(sparql.match(/LIMIT (\d+)$/)[1])).map(value => ({ member: rdf.namedNode(value) }))
+    }
+    if (sparql.includes('SELECT DISTINCT ?p ?o')) {
+      return [
+        { p: rdf.ns.rdf.type, o: collectionType },
+        { p: rdf.ns.schema.name, o: rdf.literal('Tariff observations', 'en') },
+      ]
+    }
+    if (sparql.includes('VALUES ?uri')) return { contentType: 'application/n-triples', response: Readable.from([]) }
+    throw new Error(`Unexpected or unbounded query: ${sparql}`)
+  }
+  return { calls, query }
+}
+const parameters = link => Object.fromEntries(new URLSearchParams(link.slice(1)))
+const page = (query, params = {}, overrides = {}) => loadCollectionPage({
+  query, iri: root, entityRoot: root, request: { query: params }, headers: { cookie: 'endpointName=test' }, pageSize: 3, type: setType.value, membershipPredicate: memberProperty.value, ...overrides,
+})
+const ids = result => [...result.dataset.match(rdf.namedNode(root), memberProperty)].map(quad => quad.object.value)
+
+describe('Collection pagination', () => {
+  test('the dereferencing deadline cancels the combined existence/type probe', async () => {
+    let capturedSignal
+    const plugin = await factory({
+      config: { rewrite: false, datasetBaseUrl: '', requestTimeout: 15, collectionPagination: { type: setType.value, membershipPredicate: memberProperty.value } },
+      query: async (sparql, { signal, select }) => {
+        assert.ok(sparql.includes('AS ?isCollection'))
+        assert.equal(select, true)
+        capturedSignal = signal
+        await delay(100, undefined, { signal })
+      },
+      logger: { debug() {}, warn() {} },
+    })
+    let status
+    const reply = { status(value) { status = value; return this }, send() { return this } }
+    await (await plugin.routeHandler())({ url: '/resource', hostname: 'energy.ld.admin.ch', protocol: 'https', cookies: {}, query: {}, headers: {}, session: new Map() }, reply)
+    assert.equal(status, 504)
+    assert.equal(capturedSignal.aborted, true)
+  })
+
+  test('ordinary HTML uses one existence probe and retains its complete description', async () => {
+    for (const exists of [true, false]) {
+      const { query, calls } = fixture({ isSet: false })
+      const plugin = await factory({
+        config: {
+          rewrite: false,
+          datasetBaseUrl: '',
+          resourceNoSlash: false,
+          collectionPagination: { type: setType.value, membershipPredicate: memberProperty.value },
+        },
+        query: async (sparql, options) => {
+          if (sparql.includes('AS ?isCollection')) {
+            calls.push({ sparql, options })
+            return [{ exists: rdf.literal(String(exists), rdf.ns.xsd.boolean), isCollection: rdf.literal('false', rdf.ns.xsd.boolean) }]
+          }
+          if (sparql.startsWith('DESCRIBE')) {
+            calls.push({ sparql, options })
+            return { contentType: 'application/n-triples', response: Readable.from([`<${root}> <http://schema.org/name> "Ordinary resource" .`]) }
+          }
+          return query(sparql, options)
+        },
+        logger: { debug() {}, error(error) { throw error } },
+        render: async (_request, _path, context) => JSON.stringify(context),
+      })
+      let status = 200
+      let body
+      const reply = {
+        type() { return this },
+        send(value) { body = value; return this },
+        callNotFound() { status = 404; return this },
+      }
+      await (await plugin.routeHandler())({ url: '/elcom/electricityprice/observation/', hostname: 'energy.ld.admin.ch', protocol: 'https', cookies: {}, query: {}, headers: {}, session: new Map() }, reply)
+      assert.equal(status, exists ? 200 : 404)
+      assert.equal(calls.filter(call => call.sparql.includes('AS ?isCollection')).length, 1)
+      assert.ok(calls.every(call => !call.options.ask && !call.sparql.includes('SELECT DISTINCT ?type')))
+      if (exists) assert.ok(JSON.parse(body).dataset.includes('Ordinary resource'))
+    }
+  })
+
+  test('all RDF representations bypass collection probes and retain every member', async () => {
+    const graph = `<${root}> a <${setType.value}> .\n` + members.map(member => `<${root}> <${memberProperty.value}> <${member}> .`).join('\n')
+    for (const accept of ['application/n-triples', 'text/turtle', 'application/trig', 'application/rdf+xml', 'application/ld+json', 'text/csv']) {
+      const calls = []
+      const plugin = await factory({
+        config: { rewrite: false, datasetBaseUrl: '', resourceNoSlash: false, collectionPagination: { type: setType.value, membershipPredicate: memberProperty.value, pageSize: 1 } },
+        query: async (sparql, options) => {
+          calls.push({ sparql, options })
+          if (options.ask) return true
+          assert.ok(sparql.startsWith('DESCRIBE'))
+          return { contentType: 'text/turtle', response: Readable.from([graph]) }
+        },
+        logger: { debug() {}, error(error) { throw error } },
+      })
+      let output
+      const reply = { type() { return this }, send(body) { output = body; return this } }
+      await (await plugin.routeHandler())({ url: '/elcom/electricityprice/observation/', hostname: 'energy.ld.admin.ch', protocol: 'https', cookies: {}, query: {}, headers: { accept }, session: new Map() }, reply)
+      let body = ''
+      if (typeof output === 'string') body = output
+      else for await (const chunk of output) body += chunk
+      assert.equal(calls.length, 2)
+      assert.ok(calls[0].options.ask)
+      if (accept === 'text/csv') {
+        for (const member of members) assert.ok(body.includes(member))
+      } else {
+        const dataset = await rdf.dataset().import(parsers.import(accept, Readable.from([body])))
+        assert.equal(dataset.match(rdf.namedNode(root), memberProperty).size, members.length)
+      }
+    }
+  })
+
+  test('classification folds into standard existence probes and retains custom scopes', () => {
+    for (const exists of ['ASK { <{{iri}}> ?p ?o }', 'ASK { GRAPH ?g { <{{iri}}> ?p ?o } }']) {
+      const combined = collectionStatusQuery(exists, 'DESCRIBE <{{iri}}>', setType.value)
+      assert.ok(combined.includes(`EXISTS ${exists.slice(4)}`))
+      assert.ok(combined.includes(`EXISTS { <{{iri}}> a <${setType.value}> }`))
+    }
+    assert.equal(collectionStatusQuery('ASK { GRAPH <https://example.org/private> { <{{iri}}> ?p ?o } }', 'DESCRIBE <{{iri}}>', setType.value), null)
+    assert.equal(collectionStatusQuery('ASK { <{{iri}}> ?p ?o }', 'DESCRIBE <{{iri}}> FROM <https://example.org/private>', setType.value), null)
+    for (const [yes, no] of [['true', 'false'], ['1', '0']]) {
+      assert.deepEqual(readCollectionStatus([{ exists: rdf.literal(yes, rdf.ns.xsd.boolean), isCollection: rdf.literal(no, rdf.ns.xsd.boolean) }]), { exists: true, isCollection: false })
+    }
+    for (const invalid of [[], [{}], [{ exists: rdf.literal('true'), isCollection: rdf.literal('false') }]]) {
+      assert.throws(() => readCollectionStatus(invalid), /Invalid collection status/)
+    }
+  })
+
+  test('a classified resource needs no second type query', async () => {
+    const { query, calls } = fixture()
+    assert.equal(await page(query, {}, { isCollection: false }), null)
+    assert.equal(calls.length, 0)
+    assert.equal((await page(query, {}, { isCollection: true })).pagination.count, 3)
+    assert.equal(calls.filter(call => call.sparql.includes('SELECT DISTINCT ?type')).length, 0)
+    assert.equal(calls.length, 3)
+  })
+  test('configuration is opt-in and validates model IRIs and page size', () => {
+    for (const disabled of [undefined, null, false]) assert.equal(collectionPaginationConfig(disabled), null)
+    const model = { type: 'https://example.org/Collection', membershipPredicate: 'https://example.org/member' }
+    assert.deepEqual(collectionPaginationConfig(model), { ...model, pageSize: 100 })
+    assert.equal(collectionPaginationConfig({ ...model, pageSize: 25 }).pageSize, 25)
+    for (const invalid of [true, [], {}, { ...model, type: '/relative' }, { ...model, membershipPredicate: 'https://example.org/> }' }, { ...model, type: 'https://example.org/\nClass' }, { ...model, pageSize: 0 }, { ...model, pageSize: 1.5 }]) {
+      assert.throws(() => collectionPaginationConfig(invalid), /collectionPagination/)
+    }
+  })
+
+  test('custom collection type and membership predicate work with preview rewriting', async () => {
+    const type = rdf.namedNode('https://energy.ld.admin.ch/CustomCollection')
+    const relation = 'https://energy.ld.admin.ch/hasEntry'
+    const { query, calls } = fixture({ collectionType: type })
+    const previewRoot = root.replace('energy.ld.admin.ch', 'test.energy.ld.admin.ch')
+    const result = await page(query, {}, {
+      type: type.value,
+      membershipPredicate: relation,
+      entityRoot: previewRoot,
+      rewriteResponse: [{ find: 'https://energy.ld.admin.ch/', replace: 'https://test.energy.ld.admin.ch/' }],
+    })
+    const subject = rdf.namedNode(previewRoot)
+    assert.equal(result.dataset.match(subject, rdf.namedNode('https://test.energy.ld.admin.ch/hasEntry')).size, 3)
+    assert.ok(result.dataset.has(rdf.quad(subject, rdf.ns.rdf.type, rdf.namedNode('https://test.energy.ld.admin.ch/CustomCollection'))))
+    assert.ok(calls.every(call => !call.sparql.includes('cube.link')))
+    assert.ok(calls.find(call => call.sparql.includes('SELECT ?member')).sparql.includes(`<${relation}>`))
+  })
+
+  test('shared model configuration reaches namespace renderers and permits per-renderer sizes', async () => {
+    const type = rdf.namedNode('https://example.org/Collection')
+    const { query, calls } = fixture({ collectionType: type })
+    const config = {
+      rewrite: true,
+      rewriteResults: false,
+      datasetBaseUrl: 'https://energy.ld.admin.ch/',
+      containerExistsQuery: 'ASK { GRAPH ?g { <{{iri}}> ?p ?o } }',
+      containerGraphQuery: 'DESCRIBE <{{iri}}> FROM <http://www.ontotext.com/describe/outgoing>',
+    }
+    const { server } = await trifid({
+      server: { logLevel: 'silent' },
+      globals: { collectionPagination: { type: type.value, membershipPredicate: 'https://example.org/member', pageSize: 2 } },
+    }, {
+      first: { module: async args => factory({ ...args, query }), hosts: ['a.example'], config },
+      second: { module: async args => factory({ ...args, query }), hosts: ['b.example'], config: { ...config, collectionPagination: { pageSize: 1 } } },
+      disabled: {
+        module: async args => factory({
+          ...args,
+          query: async (sparql, options) => {
+            if (sparql.startsWith('DESCRIBE')) {
+              calls.push({ sparql, options })
+              return { contentType: 'application/n-triples', response: Readable.from([`<${root}> <http://schema.org/name> "Ordinary description" .`]) }
+            }
+            return query(sparql, options)
+          },
+        }),
+        hosts: ['c.example'],
+        config: { ...config, collectionPagination: false },
+      },
+    })
+    try {
+      for (const [host, count] of [['a.example', 2], ['b.example', 1]]) {
+        const response = await server.inject({ method: 'GET', url: '/elcom/electricityprice/observation/', headers: { host } })
+        assert.equal(response.statusCode, 200)
+        assert.ok(response.body.includes('Collection overview:'))
+        assert.equal([...response.body.matchAll(/href="https:\/\/energy\.ld\.admin\.ch\/elcom\/electricityprice\/observation\/\d"/g)].length, count)
+      }
+      const start = calls.length
+      const response = await server.inject({ method: 'GET', url: '/elcom/electricityprice/observation/', headers: { host: 'c.example' } })
+      assert.equal(response.statusCode, 200)
+      assert.ok(response.body.includes('Ordinary description'))
+      assert.equal(response.body.includes('Collection overview:'), false)
+      assert.ok(calls.slice(start).some(call => call.sparql.startsWith('DESCRIBE')))
+      assert.ok(calls.slice(start).every(call => !call.sparql.includes('SELECT DISTINCT ?type')))
+      assert.ok(calls.slice(start).every(call => !call.sparql.includes('AS ?isCollection')))
+      assert.ok(calls.every(call => !call.sparql.includes('cube.link')))
+    } finally { await server.close() }
+  })
+
+  test('custom descriptions and prefix collection queries retain their configured semantics', () => {
+    assert.equal(supportsCollectionPages('DESCRIBE <{{iri}}>'), true)
+    assert.equal(supportsCollectionPages('describe <{{iri}}> FROM <http://www.ontotext.com/describe/outgoing>'), true)
+    assert.equal(supportsCollectionPages('DESCRIBE <{{iri}}> FROM <https://example.org/private-graph>'), false)
+    assert.equal(supportsCollectionPages('CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }'), false)
+  })
+  test('all members remain reachable in bounded pages, including reverse navigation', async () => {
+    const { query, calls } = fixture()
+    const first = await page(query)
+    const second = await page(query, parameters(first.pagination.next))
+    const third = await page(query, parameters(second.pagination.next))
+    assert.deepEqual([...ids(first), ...ids(second), ...ids(third)], members)
+    assert.equal(first.pagination.previous, undefined)
+    assert.equal(third.pagination.next, undefined)
+    assert.deepEqual(ids(await page(query, parameters(third.pagination.previous))), ids(second))
+    const backToFirst = await page(query, parameters(second.pagination.previous))
+    assert.deepEqual(ids(backToFirst), ids(first))
+    assert.equal(backToFirst.pagination.previous, undefined)
+    assert.ok(calls.filter(call => call.sparql.includes('SELECT ?member')).every(call => call.sparql.endsWith('LIMIT 4')))
+    assert.ok(calls.every(call => !call.sparql.includes('DESCRIBE') && !call.sparql.includes('OFFSET')))
+    assert.ok(calls.every(call => call.options.headers.cookie === 'endpointName=test'))
+  })
+
+  test('preview rewriting changes displayed terms but not the canonical page cursor', async () => {
+    const { query } = fixture()
+    const previewRoot = root.replace('energy.ld.admin.ch', 'test.energy.ld.admin.ch')
+    const result = await page(query, { lang: 'de', endpoint: 'test' }, {
+      entityRoot: previewRoot, rewriteResponse: [{ find: 'https://energy.ld.admin.ch/', replace: 'https://test.energy.ld.admin.ch/' }],
+    })
+    assert.ok([...result.dataset].every(quad => quad.subject.value === previewRoot))
+    assert.ok([...result.dataset.match(rdf.namedNode(previewRoot), memberProperty)].every(quad => quad.object.value.startsWith(previewRoot)))
+    const params = parameters(result.pagination.next)
+    assert.equal(Buffer.from(params.collectionAfter, 'base64url').toString('utf8'), members[2])
+    assert.equal(params.lang, 'de')
+    assert.equal(params.endpoint, 'test')
+    const download = parameters(result.pagination.download)
+    assert.equal(download.format, 'nt')
+    assert.equal(download.collectionAfter, undefined)
+  })
+
+  test('type verification and unsupported blank-node membership retain the ordinary path', async () => {
+    const ordinary = fixture({ isSet: false })
+    assert.equal(await page(ordinary.query), null)
+    assert.equal(ordinary.calls.length, 1)
+    const blankNodes = fixture({ unsupported: true })
+    assert.equal(await page(blankNodes.query), null)
+    assert.equal(blankNodes.calls.length, 2)
+  })
+
+  test('rejects malformed, oversized or conflicting cursor parameters', async () => {
+    const { query } = fixture()
+    for (const params of [
+      { collectionAfter: '' }, { collectionAfter: '%' }, { collectionAfter: ['a', 'b'] },
+      { collectionAfter: 'A' }, { collectionAfter: 'a'.repeat(8193) },
+      { collectionAfter: 'YQ', collectionBefore: 'Yg' },
+    ]) await assert.rejects(page(query, params), { statusCode: 400 })
+  })
+
+  test('an empty or stale page retains a route back to the set and its complete RDF', async () => {
+    const { query } = fixture()
+    const result = await page(query, { collectionAfter: Buffer.from('zzzz').toString('base64url') })
+    assert.equal(result.pagination.count, 0)
+    assert.equal(result.pagination.next, undefined)
+    assert.equal(result.pagination.previous, undefined)
+    assert.ok(result.pagination.first)
+    assert.ok(result.pagination.download.includes('format=nt'))
+  })
+
+  test('HTML rendering fetches only the page and never describes or enriches the full set', async () => {
+    const { query, calls } = fixture()
+    const plugin = await factory({
+      config: {
+        rewrite: false,
+        datasetBaseUrl: '',
+        collectionPagination: { type: setType.value, membershipPredicate: memberProperty.value, pageSize: 3 },
+        enrichWithNamedGraph: true,
+        labelLoader: { timeout: 1000 },
+        containerExistsQuery: 'ASK { GRAPH ?g { <{{iri}}> ?p ?o } }',
+        containerGraphQuery: 'DESCRIBE <{{iri}}> FROM <http://www.ontotext.com/describe/outgoing>',
+      },
+      query,
+      logger: { debug() {}, info() {}, warn() {}, error(error) { throw error } },
+      render: async (_request, _path, context) => JSON.stringify(context),
+    })
+    const handler = await plugin.routeHandler()
+    for (const accept of ['text/html', 'application/xhtml+xml', 'application/json']) {
+      const result = {}
+      const reply = {
+        type(value) { result.contentType = value; return this },
+        send(body) { result.body = body; return this },
+        status(status) { result.status = status; return this },
+        callNotFound() { result.status = 404; return this },
+      }
+      await handler({
+        url: '/elcom/electricityprice/observation/',
+        hostname: 'energy.ld.admin.ch',
+        protocol: 'https',
+        cookies: {},
+        query: {},
+        headers: { accept },
+        session: new Map(),
+      }, reply)
+      assert.equal(result.contentType, 'text/html')
+      assert.notEqual(result.status, 404)
+      const context = JSON.parse(result.body)
+      assert.equal(context.pagination.count, 3)
+      assert.ok(context.dataset.includes('Next page'))
+      assert.ok(context.dataset.includes('complete N-Triples description'))
+      assert.ok(context.dataset.includes(members[0]))
+      assert.equal(context.dataset.includes(members[3]), false)
+      assert.equal(context.jsonld, '')
+      assert.deepEqual(context.metadata, {})
+    }
+    assert.ok(calls.every(call => !call.sparql.includes('DESCRIBE') && !call.sparql.includes('SELECT ?p ?o ?g')))
+    assert.equal(calls.filter(call => call.sparql.includes('AS ?isCollection')).length, 3)
+    assert.ok(calls.every(call => !call.sparql.includes('SELECT DISTINCT ?type')))
+  })
+})

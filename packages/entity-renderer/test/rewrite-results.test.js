@@ -59,11 +59,11 @@ const createHandler = async (overrides = {}, behavior = {}) => {
       followRedirects: true,
       enrichWithNamedGraph: true,
       labelLoader: { timeout: 1000 },
-      ...overrides
+      ...overrides,
     },
     logger: { debug () {}, info () {}, warn () {}, error (error) { errors.push(error) } },
     query,
-    render: async (_request, _path, data) => JSON.stringify(data)
+    render: async (_request, _path, data) => JSON.stringify(data),
   })
   const handler = await plugin.routeHandler()
   const request = async (accept = 'application/n-triples', changes = {}) => {
@@ -73,7 +73,7 @@ const createHandler = async (overrides = {}, behavior = {}) => {
       send (value) { result.body = value; return this },
       status (value) { result.status = value; return this },
       redirect (value) { result.location = value; if (result.status === 200) result.status = 302; return this },
-      callNotFound () { result.status = 404; return this }
+      callNotFound () { result.status = 404; return this },
     }
     await handler({
       cookies: {},
@@ -84,8 +84,13 @@ const createHandler = async (overrides = {}, behavior = {}) => {
       query: {},
       session: new Map(),
       url: '/canton/1',
-      ...changes
+      ...changes,
     }, reply)
+    if (result.body && typeof result.body !== 'string' && Symbol.asyncIterator in result.body) {
+      let text = ''
+      for await (const chunk of result.body) text += chunk
+      result.body = text
+    }
     deepStrictEqual(errors, [])
     return result
   }
@@ -154,7 +159,7 @@ describe('rewriteResults', () => {
 
   it('finds schema:URL redirects on the canonical HTML root', async () => {
     const { request } = await createHandler({ rewriteResults: false, enableSchemaUrlRedirect: true }, {
-      fixture: fixture + `<${canonical}> <http://schema.org/URL> "https://ld.admin.ch/canton/2"^^<http://www.w3.org/2001/XMLSchema#anyURI> .`
+      fixture: fixture + `<${canonical}> <http://schema.org/URL> "https://ld.admin.ch/canton/2"^^<http://www.w3.org/2001/XMLSchema#anyURI> .`,
     })
     const response = await request('text/html')
     strictEqual(response.status, 302)
@@ -179,7 +184,7 @@ describe('rewriteResults', () => {
   it('can switch to stored TEST identifiers without changing the handler', async () => {
     const { request, calls } = await createHandler({ rewrite: false, rewriteResults: false }, {
       storedIri: preview,
-      fixture: fixture.replaceAll('https://ld.admin.ch/', 'https://test.ld.admin.ch/')
+      fixture: fixture.replaceAll('https://ld.admin.ch/', 'https://test.ld.admin.ch/'),
     })
     const response = await request()
     strictEqual(response.status, 200)

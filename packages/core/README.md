@@ -21,3 +21,11 @@ Renderer label work uses a fixed number of workers per request. A failed batch
 cancels its siblings and prevents later batches from starting. No instance-wide
 queue delays unrelated plugins or consumes label execution deadlines. Remote
 query cancellation can lag transport cancellation across HTTP hops.
+
+### Query HTTP operation
+
+The plugin `query` options accept the underlying SPARQL client's `operation`:
+`get`, `postUrlencoded` or `postDirect`. The default remains GET. Explicit
+operations apply to ASK, SELECT and graph queries, including signal-enabled
+calls, while retaining configured headers. The entity renderer uses POST for
+label batches to avoid placing large VALUES lists in request URLs.

@@ -4,6 +4,7 @@ import { getLabel } from '@lindas/rdf-entity-webcomponent/src/builder/labels.js'
 import { ns } from '@lindas/rdf-entity-webcomponent/src/namespaces.js'
 import rdf from '@lindas/env'
 import { LabelLoader } from './labels/labelLoader.js'
+import { LabelStore } from './labels/labelStore.js'
 import { TrifidResourceDescription } from './web-component/TrifidResourceDescription.js'
 
 const DEFAULTS = {
@@ -102,12 +103,15 @@ const createEntityRenderer = ({ options = {}, logger, query }) => {
     logger?.debug(`Entity root: ${entityRoot}`)
     // logger?.debug(
     //   `Effective renderer config: ${JSON.stringify(rendererConfig, null, 2)}`)
-    const foundQuad = [...dataset].find((quad) => quad.subject.equals(term))
+    let foundQuad
+    for (const quad of dataset) {
+      if (quad.subject.equals(term)) { foundQuad = quad; break }
+    }
     const cf = rdf.clownface({ dataset, term: foundQuad ? term : undefined })
 
     rendererConfig.metadata = {}
 
-    const externalLabels = rdf.clownface({ dataset: rdf.dataset() })
+    const externalLabels = new LabelStore(rendererConfig)
     // If a labelLoader is configured, try to fetch the labels
     if (options.labelLoader) {
       const labelLoader = new LabelLoader({
@@ -119,11 +123,7 @@ const createEntityRenderer = ({ options = {}, logger, query }) => {
         rewriteResponse,
         logger,
       })
-      const quadChunks = await labelLoader.tryFetchAll(cf)
-
-      quadChunks.forEach((chunk) => {
-        externalLabels.dataset.addAll(chunk)
-      })
+      await labelLoader.tryFetchAll(cf, externalLabels)
     }
     rendererConfig.externalLabels = externalLabels
 

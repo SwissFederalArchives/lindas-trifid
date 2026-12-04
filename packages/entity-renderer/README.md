@@ -192,3 +192,72 @@ The fixed worker count is per request, configured by `labelLoader.concurrency`.
 There is no shared core query queue or new `globals.queryConcurrency` setting.
 This does not bound total concurrent requests, graph sizes, or synchronous HTML
 rendering; those require separate capacity controls and memory improvements.
+
+### Collection pagination
+
+Pagination is opt-in and does not assume a domain vocabulary. Configure the RDF
+collection class, its forward membership predicate and the page size. For example,
+share a model between all namespace renderers using globals:
+
+```yaml
+globals:
+  collectionPagination:
+    type: https://example.org/Collection
+    membershipPredicate: https://example.org/member
+    pageSize: 100
+```
+
+The same object can be configured under an individual entity renderer's `config`.
+A renderer can override shared settings, for example just `pageSize`, or disable
+pagination with `collectionPagination: false`. If no rule is configured, ordinary
+resource rendering applies and no collection classification query is issued.
+`type` and `membershipPredicate` must be absolute RDF IRIs. `pageSize` is a positive
+integer, defaulting to `100`; clients cannot override it through query parameters.
+LINDAS configures the `cube.link` model in its application configuration.
+
+For standard resource existence queries and the GraphDB preset, HTML requests
+combine existence and collection classification into one bounded SELECT. Ordinary
+resources therefore need no extra query round trip. Custom existence queries keep
+their configured semantics and use a separate classification check when applicable.
+RDF representations bypass collection classification entirely.
+
+A verified collection is queried for one member page plus one lookahead row,
+instead of importing the complete membership relation. First, previous and next
+links use canonical member IRI cursors. The URL options are `collectionAfter` and
+`collectionBefore`; clients should follow generated links rather than construct
+cursors. There is no total-member cutoff. Cursors order canonical IRIs; display
+labels are still sorted within each page. Preview result rewriting changes displayed
+IRIs while cursors query canonical data. Pages are live views, not snapshots across
+concurrent dataset updates.
+
+Member ordering compares IRI terms directly instead of applying STR to every sort
+key. This preserves lexical IRI ordering while reducing work in GraphDB. The cursor
+comparison still uses STR for a portable SPARQL string comparison. LIMIT bounds the
+result sent to Trifid; it does not guarantee that GraphDB can avoid scanning or
+sorting all matching members.
+
+The HTML overview includes direct collection metadata and identifies itself as a
+page. Nested blank-node metadata remains available in the complete RDF description.
+Full-collection graph counts and an implicitly generated partial JSON-LD document
+are omitted from the overview. Navigation is included in the rendered body, so both
+stock and application-specific entity templates receive it.
+
+Pagination applies to standard default-dataset DESCRIBE queries and GraphDB's outgoing
+DESCRIBE preset. Custom graph queries, prefix collections, and collections with
+non-IRI members retain their configured description path. The default dataset must
+match the description's scope. GraphDB already merges its default and named graphs
+there; the page query must not add another UNION over named graphs.
+See [GraphDB query behavior](https://graphdb.ontotext.com/documentation/11.2/query-behavior.html#the-default-sparql-dataset).
+
+The overview links to a complete N-Triples representation (`?format=nt`). It streams
+through parsing and serialization with backpressure, without a complete indexed
+dataset or output string. Disconnects, explicit deadlines and upstream failures also
+stop streamed downloads. A failure after headers have been sent terminates the
+transfer. Other RDF serializers retain their existing buffering behavior.
+
+External labels are selected into a snapshot for the current render's language
+preferences, without retaining and merging indexed batch RDF datasets. Property
+priority and local-label precedence remain controlled by the existing UI selector.
+There is no cross-user cache or UI-library release requirement. Label queries use
+URL-encoded POST; `labelLoader.operation` can explicitly select another supported
+client operation. Existing batch sizes, worker counts and deadlines are preserved.

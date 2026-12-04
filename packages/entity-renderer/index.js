@@ -9,6 +9,9 @@ import { sparqlSerializeQuadStream, sparqlSupportedTypes, sparqlGetRewriteConfig
 import { defaultConfiguration, triplestorePresets } from './lib/config.js'
 import { getAcceptHeader } from './lib/headers.js'
 import { checkDatasetBaseUrl } from './lib/base.js'
+import { streamNTriples } from './lib/streamNTriples.js'
+import { loadCollectionPage, supportsCollectionPages, collectionPaginationConfig, collectionStatusQuery, readCollectionStatus } from './lib/collectionPage.js'
+import { collectionNavigation } from './renderer/collectionNavigation.js'
 
 import { createEntityRenderer } from './renderer/entity.js'
 import { createMetadataProvider } from './renderer/metadata.js'
@@ -84,6 +87,13 @@ const factory = async (trifid) => {
 
   // Merge: defaults -> preset -> explicit config
   const mergedConfig = { ...defaultConfiguration, ...presetConfig, ...config }
+  const collectionPagination = collectionPaginationConfig(mergedConfig.collectionPagination)
+  const collectionStatusQueries = collectionPagination
+    ? {
+      resource: collectionStatusQuery(mergedConfig.resourceExistsQuery, mergedConfig.resourceGraphQuery, collectionPagination.type),
+      container: collectionStatusQuery(mergedConfig.containerExistsQuery, mergedConfig.containerGraphQuery, collectionPagination.type),
+    }
+    : {}
   const entityRenderer = createEntityRenderer({ options: config, logger, query: querySparql })
   const metadataProvider = createMetadataProvider({ options: config })
 
@@ -190,6 +200,7 @@ const factory = async (trifid) => {
         let rewriteValue
         let datasetBaseUrl
         let isContainer
+        let isCollection
         for (const value of dbu.values()) {
           if (iri !== undefined) {
             break
@@ -201,13 +212,18 @@ const factory = async (trifid) => {
 
           // Check if the IRI exists in the dataset ; if so, use it for the rest of the process
           const askQuery = tmpIsContainer ? mergedConfig.containerExistsQuery : mergedConfig.resourceExistsQuery
-          const exists = await query(replaceIriInQuery(askQuery, tmpIri), { ask: true, headers: queryHeaders })
+          const statusQuery = !sparqlSupportedTypes.includes(acceptHeader) && collectionStatusQueries[tmpIsContainer ? 'container' : 'resource']
+          const status = statusQuery
+            ? readCollectionStatus(await query(replaceIriInQuery(statusQuery, tmpIri), { select: true, headers: queryHeaders }))
+            : { exists: await query(replaceIriInQuery(askQuery, tmpIri), { ask: true, headers: queryHeaders }) }
+          const { exists } = status
           if (exists) {
             iriOrigin = value.iriOrigin
             replaceIri = value.replaceIri
             rewriteValue = value.rewrite
             datasetBaseUrl = value.datasetBaseUrl
             isContainer = tmpIsContainer
+            isCollection = status.isCollection
             iri = tmpIri
             logger.debug(`IRI found: ${iri}`)
             break
@@ -217,15 +233,15 @@ const factory = async (trifid) => {
         const rewriteOutput = rewriteValue && rewriteResults
         const rewriteResponse = rewriteOutput
           ? [
-              ...additionalRewrites.map(({ find, replace }) => {
-                if (!replace) {
-                  return { find, replace: iriOrigin(iriUrlString) }
-                } else {
-                  return { find, replace }
-                }
-              }),
-              { find: datasetBaseUrl, replace: iriOrigin(iriUrlString) },
-            ]
+            ...additionalRewrites.map(({ find, replace }) => {
+              if (!replace) {
+                return { find, replace: iriOrigin(iriUrlString) }
+              } else {
+                return { find, replace }
+              }
+            }),
+            { find: datasetBaseUrl, replace: iriOrigin(iriUrlString) },
+          ]
           : []
 
         // If the IRI is not found, we return a 404
@@ -263,40 +279,58 @@ const factory = async (trifid) => {
             }
           }
 
-          // Get the entity from the dataset
+          const entityRoot = rewriteOutput ? iri.replace(datasetBaseUrl, iriOrigin(iriUrlString)) : iri
           const describeQuery = isContainer ? mergedConfig.containerGraphQuery : mergedConfig.resourceGraphQuery
-          const entity = await query(replaceIriInQuery(describeQuery, iri), {
-            ask: false,
-            rewriteResponse,
-            headers: {
-              ...queryHeaders,
-              accept: 'application/n-quads',
-            },
-          })
-          const entityContentType = entity.contentType || 'application/n-triples'
-          const entityStream = entity.response
-          if (!entityStream) {
-            reply.callNotFound()
-            return reply
-          }
+          const page = collectionPagination && !sparqlSupportedTypes.includes(acceptHeader) && supportsCollectionPages(describeQuery)
+            ? await loadCollectionPage({ ...collectionPagination, query, iri, entityRoot, request, headers: queryHeaders, rewriteResponse, isCollection })
+            : null
+          let dataset
+          if (page) {
+            dataset = page.dataset
+          } else {
+            // Get the entity from the dataset
+            const entity = await query(replaceIriInQuery(describeQuery, iri), {
+              ask: false,
+              rewriteResponse,
+              headers: {
+                ...queryHeaders,
+                accept: 'application/n-quads',
+              },
+            })
+            const entityContentType = entity.contentType || 'application/n-triples'
+            const entityStream = entity.response
+            if (!entityStream) {
+              reply.callNotFound()
+              return reply
+            }
 
-          // Make sure the Content-Type is lower case and without parameters (e.g. charset)
-          const fixedContentType = fixContentTypeHeader(entityContentType)
-          const quadStream = parsers.import(fixedContentType, entityStream)
+            // Make sure the Content-Type is lower case and without parameters (e.g. charset)
+            const fixedContentType = fixContentTypeHeader(entityContentType)
+            const quadStream = parsers.import(fixedContentType, entityStream)
 
-          // Load into dataset first (needed for enrichment)
-          let dataset = await rdf.dataset().import(quadStream)
+            // N-Triples can be sent as it arrives. Importing the complete graph and
+            // collecting a complete string defeats backpressure for large sets.
+            if (acceptHeader === 'application/n-triples') {
+              const download = streamNTriples(entityStream, quadStream, signal)
+              download.once('end', () => dereferencedCounter.add(1, { format: acceptHeader, endpoint_name: endpointName }))
+              reply.type(acceptHeader).send(download)
+              return reply
+            }
 
-          // For RDF serialization formats, serialize the (filtered) dataset directly
-          if (sparqlSupportedTypes.includes(acceptHeader)) {
-            dereferencedCounter.add(1, { format: acceptHeader, endpoint_name: endpointName })
-            const serialized = await sparqlSerializeQuadStream(dataset.toStream(), acceptHeader)
-            reply.type(acceptHeader).send(serialized)
-            return reply
+            // Load into dataset first (needed for enrichment)
+            dataset = await rdf.dataset().import(quadStream)
+
+            // For RDF serialization formats, serialize the (filtered) dataset directly
+            if (sparqlSupportedTypes.includes(acceptHeader)) {
+              dereferencedCounter.add(1, { format: acceptHeader, endpoint_name: endpointName })
+              const serialized = await sparqlSerializeQuadStream(dataset.toStream(), acceptHeader)
+              reply.type(acceptHeader).send(serialized)
+              return reply
+            }
           }
 
           // Enrich dataset with named graph information if enabled (needed for GraphDB)
-          if (mergedConfig.enrichWithNamedGraph && dataset.size > 0) {
+          if (!page && mergedConfig.enrichWithNamedGraph && dataset.size > 0) {
             // Check if all quads are in the default graph
             const hasOnlyDefaultGraph = [...dataset].every(quad => quad.graph.termType === 'DefaultGraph')
             if (hasOnlyDefaultGraph) {
@@ -413,23 +447,26 @@ const factory = async (trifid) => {
               replaceIri: rewriteOutput ? replaceIri : (value) => value,
               headers: queryHeaders,
               signal,
-              entityRoot: rewriteOutput ? iri.replace(datasetBaseUrl, iriOrigin(iriUrlString)) : iri,
+              entityRoot,
             },
           )
           signal.throwIfAborted()
-          const metadata = await metadataProvider(request, { dataset })
-          const jsonldSerialized = await sparqlSerializeQuadStream(dataset.toStream(), 'application/ld+json')
+          const metadata = page ? {} : await metadataProvider(request, { dataset })
+          const jsonldSerialized = page ? '' : await sparqlSerializeQuadStream(dataset.toStream(), 'application/ld+json')
+          const navigation = page ? collectionNavigation(page.pagination) : ''
 
           dereferencedCounter.add(1, { format: 'text/html', endpoint_name: endpointName })
           reply.type('text/html').send(await render(request, entityTemplatePath, {
-            dataset: entityHtml,
+            dataset: `${navigation}${entityHtml}${navigation}`,
             entityLabel,
             entityUrl,
             metadata,
+            pagination: page?.pagination,
             jsonld: jsonldSerialized,
             config,
           }))
         } catch (e) {
+          if (e.statusCode === 400) return reply.status(400).send(e.message)
           if (signal.aborted || e.name === 'TimeoutError' || e.statusCode === 503) throw e
           logger.error(e)
           reply.callNotFound()

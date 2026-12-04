@@ -1,11 +1,11 @@
 // @ts-check
 
+import { pipeline } from 'node:stream'
 import replaceStream from 'string-replace-stream'
 import formats from '@rdfjs-elements/formats-pretty'
 import ParsingClient from 'sparql-http-client/ParsingClient.js'
 import SimpleClient from 'sparql-http-client/SimpleClient.js'
 import ResultParser from 'sparql-http-client/ResultParser.js'
-import { pipeline } from 'node:stream'
 
 /**
  * Supported types for the serialization.
@@ -213,6 +213,7 @@ export const getRewriteConfiguration = (value, datasetBaseUrl) => {
  * @property {Record<string, string>} [headers] Headers to use in the request.
  * @property {Array<RewriteResponseOptions>} [rewriteResponse] Replace strings in the response.
  * @property {AbortSignal} [signal] Cancel the query and its response body.
+ * @property {'get' | 'postUrlencoded' | 'postDirect'} [operation] SPARQL HTTP operation (GET by default).
  */
 
 /**
@@ -255,17 +256,18 @@ export const generateClient = (sparqlEndpoint, optionsForClient) => {
     const isAsk = options && options.ask
     const isSelect = options && options.select
     const headers = (options && options.headers) || {}
+    const operation = options.operation
     const rewriteResponse = (options && options.rewriteResponse) || []
 
     if (isAsk) {
       const parsing = signal ? new ParsingClient(cancellableOptions) : clients.parsing
-      return await parsing.query.ask(query, { headers })
+      return await parsing.query.ask(query, { headers, operation })
     }
 
     if (isSelect) {
       let selectResults
       if (signal) {
-        const response = await simple.query.select(query, { headers })
+        const response = await simple.query.select(query, { headers, operation })
         if (!response.ok) {
           /** @type {any} */ (response.body)?.destroy?.()
           throw new Error(`SPARQL endpoint returned HTTP ${response.status}`)
@@ -275,7 +277,7 @@ export const generateClient = (sparqlEndpoint, optionsForClient) => {
         selectResults = []
         for await (const row of parser) selectResults.push(row)
       } else {
-        selectResults = await clients.parsing.query.select(query, { headers })
+        selectResults = await clients.parsing.query.select(query, { headers, operation })
       }
       const replacedSelectResults = selectResults.map((row) => {
         for (const key in row) {
@@ -298,7 +300,7 @@ export const generateClient = (sparqlEndpoint, optionsForClient) => {
       return replacedSelectResults
     }
 
-    const result = await simple.query.construct(query, { headers })
+    const result = await simple.query.construct(query, { headers, operation })
     if (!result.ok) {
       /** @type {any} */ (result.body)?.destroy?.()
       throw new Error(`SPARQL endpoint returned HTTP ${result.status}`)
