@@ -54,8 +54,7 @@ describe('large observation RDF download over HTTP', () => {
     app.source().push(last)
     app.source().push(null)
     const body = await response.text()
-    assert.ok(body.includes('https://example.org/1'))
-    assert.ok(body.includes('https://example.org/2'))
+    assert.equal(body, first + last)
     assert.equal(app.signal().aborted, false)
   })
 
