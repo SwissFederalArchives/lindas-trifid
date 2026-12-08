@@ -1,5 +1,14 @@
 # @lindas/trifid-plugin-ckan
 
+## 7.1.3
+
+### Patch Changes
+
+- d1ee4aa: Update sparql-http-client to 3.1.0, adding support for standard graph-selection and URL parameters in the client.
+- Updated dependencies [560d7fa]
+- Updated dependencies [d1ee4aa]
+  - @lindas/trifid-core@7.1.9
+
 ## 5.0.3
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @zazuko/trifid-plugin-iiif
 
+## 7.1.4
+
+### Patch Changes
+
+- d1ee4aa: Update sparql-http-client to 3.1.0, adding support for standard graph-selection and URL parameters in the client.
+
 ## 7.1.3
 
 ### Patch Changes
