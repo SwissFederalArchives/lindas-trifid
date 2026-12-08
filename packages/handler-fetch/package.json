@@ -38,7 +38,7 @@
   ],
   "dependencies": {
     "@opentelemetry/api": "^1.9.0",
-    "oxigraph": "^0.5.2",
+    "oxigraph": "^0.5.13",
     "uuid": "^14.0.3"
   },
   "devDependencies": {
