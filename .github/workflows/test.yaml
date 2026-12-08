@@ -38,6 +38,11 @@ jobs:
       - name: Check JSON-LD compatibility
         run: node --test packages/core/test/sparql-jsonld.test.js packages/iiif/test/jsonld-compatibility.test.js
 
+      - name: Check compressed RDF streams
+        env:
+          OTEL_SDK_DISABLED: "true"
+        run: node --test packages/core/test/compression.test.js
+
       - name: Check request cancellation and renderer regressions
         env:
           OTEL_SDK_DISABLED: "true"
