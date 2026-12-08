@@ -60,6 +60,11 @@ jobs:
       - name: Check SPEX assets and security
         run: node --test packages/spex/test/*.test.js
 
+      - name: Check CKAN SPARQL integration
+        env:
+          OTEL_SDK_DISABLED: "true"
+        run: node --test packages/ckan/test/*.test.js
+
       - name: Codecov
         uses: codecov/codecov-action@v7
         with:
