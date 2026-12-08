@@ -1,5 +1,11 @@
 # trifid-handler-fetch
 
+## 7.1.4
+
+### Patch Changes
+
+- 98665c2: Update Oxigraph to 0.5.13 for SPARQL correctness and query-planning fixes.
+
 ## 7.1.3
 
 ### Patch Changes

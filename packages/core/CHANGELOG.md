@@ -1,5 +1,12 @@
 # trifid-core
 
+## 7.1.9
+
+### Patch Changes
+
+- 560d7fa: Update @fastify/compress to 8.3.1, including a fix for compression streams closing prematurely.
+- d1ee4aa: Update sparql-http-client to 3.1.0, adding support for standard graph-selection and URL parameters in the client.
+
 ## 7.1.8
 
 ### Patch Changes
