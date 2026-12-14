@@ -457,7 +457,7 @@ const factory = async (trifid) => {
 
           dereferencedCounter.add(1, { format: 'text/html', endpoint_name: endpointName })
           reply.type('text/html').send(await render(request, entityTemplatePath, {
-            dataset: `${navigation}${entityHtml}${navigation}`,
+            dataset: `${navigation}${entityHtml}`,
             entityLabel,
             entityUrl,
             metadata,

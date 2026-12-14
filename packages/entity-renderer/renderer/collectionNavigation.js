@@ -1,16 +1,42 @@
 import { html } from 'lit'
 import { render } from '@lit-labs/ssr'
 
-/** Keep the same navigation in both the stock and application-specific layouts. */
+/** Shared by the stock and application-specific layouts. */
 export const collectionNavigation = page => Array.from(render(html`
-  <section class="collection-pagination" aria-label="Collection navigation">
-    <p>Collection overview: ${page.count} members shown on this page.</p>
-    <p>This overview shows direct collection metadata. Nested metadata and all members
-      are available in the <a href="${page.download}">complete N-Triples description</a>.</p>
-    <nav aria-label="Collection pages">
-      <a href="${page.first}">First page</a>
-      ${page.previous ? html`<a href="${page.previous}" rel="prev">Previous page</a>` : ''}
-      ${page.next ? html`<a href="${page.next}" rel="next">Next page</a>` : ''}
-    </nav>
-  </section>
+  <style>
+    .collection-pagination {
+      display: flex;
+      justify-content: flex-end;
+      gap: .5rem;
+      margin: 1rem 0;
+    }
+    .collection-pagination a, .collection-pagination [aria-hidden] {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+      border: 1px solid #c7c7c7;
+      border-radius: .2rem;
+      font-size: 1.5rem;
+      text-decoration: none;
+    }
+    .collection-pagination [aria-hidden] { opacity: .35; }
+    .collection-pagination-count {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 .25rem;
+      font-size: .875rem;
+      white-space: nowrap;
+    }
+    .collection-pagination a:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 3px;
+    }
+  </style>
+  <nav class="collection-pagination" aria-label="Collection pages">
+    ${page.previous ? html`<a href="${page.previous}" rel="prev" aria-label="Previous page" title="Previous page">‹</a>` : html`<span aria-hidden="true">‹</span>`}
+    <span class="collection-pagination-count" title="Items shown on this page">${page.count} shown</span>
+    ${page.next ? html`<a href="${page.next}" rel="next" aria-label="Next page" title="Next page">›</a>` : html`<span aria-hidden="true">›</span>`}
+  </nav>
 `)).join('')

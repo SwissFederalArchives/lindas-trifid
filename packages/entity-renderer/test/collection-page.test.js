@@ -7,6 +7,7 @@ import { parsers } from '@rdfjs/formats-common'
 import trifid from '@lindas/trifid-core'
 import { loadCollectionPage, supportsCollectionPages, collectionPaginationConfig, collectionStatusQuery, readCollectionStatus } from '../lib/collectionPage.js'
 import factory from '../index.js'
+import { collectionNavigation } from '../renderer/collectionNavigation.js'
 
 const root = 'https://energy.ld.admin.ch/elcom/electricityprice/observation/'
 const memberProperty = rdf.namedNode('https://cube.link/observation')
@@ -47,6 +48,51 @@ const page = (query, params = {}, overrides = {}) => loadCollectionPage({
   query, iri: root, entityRoot: root, request: { query: params }, headers: { cookie: 'endpointName=test' }, pageSize: 3, type: setType.value, membershipPredicate: memberProperty.value, ...overrides,
 })
 const ids = result => [...result.dataset.match(rdf.namedNode(root), memberProperty)].map(quad => quad.object.value)
+
+describe('Collection navigation presentation', () => {
+  const links = {
+    first: '?lang=de',
+    previous: '?lang=de&pageBefore=previous-cursor',
+    next: '?lang=de&pageAfter=next-cursor',
+    download: '?lang=de&format=nt',
+  }
+  const clean = html => html.replace(/<!--[\s\S]*?-->/g, '')
+
+  for (const [name, previous, next] of [
+    ['first', undefined, links.next],
+    ['middle', links.previous, links.next],
+    ['last', links.previous, undefined],
+    ['empty', undefined, undefined],
+  ]) {
+    test(`keeps valid arrow navigation on the ${name} page`, () => {
+      const html = clean(collectionNavigation({ ...links, count: name === 'empty' ? 0 : 3, previous, next }))
+      assert.equal(html.includes('rel="prev"'), Boolean(previous))
+      assert.equal(html.includes('rel="next"'), Boolean(next))
+      assert.equal(html.includes('aria-label="First page"'), false)
+      if (previous) assert.ok(html.includes('href="?lang=de&amp;pageBefore=previous-cursor"'))
+      if (next) assert.ok(html.includes('href="?lang=de&amp;pageAfter=next-cursor"'))
+      assert.equal(html.includes('format=nt'), false)
+      assert.equal(html.includes('<p>'), false)
+      const visible = html.match(/<nav[\s\S]*?<\/nav>/)[0].replace(/<[^>]*>/g, '').replace(/\s+/g, '')
+      assert.equal(visible, `‹${name === 'empty' ? 0 : 3}shown›`)
+    })
+  }
+
+  test('arrow controls retain descriptive accessible names', () => {
+    const html = clean(collectionNavigation({ ...links, count: 100 }))
+    for (const label of ['Previous page', 'Next page']) {
+      assert.ok(html.includes(`aria-label="${label}"`))
+      assert.ok(html.includes(`title="${label}"`))
+    }
+  })
+
+  test('cursor URLs remain escaped data', () => {
+    const next = '?pageAfter=" onmouseover="alert(1)&lang=de'
+    const html = clean(collectionNavigation({ ...links, count: 1, next }))
+    assert.ok(html.includes('href="?pageAfter=&quot; onmouseover=&quot;alert(1)&amp;lang=de"'))
+    assert.equal(html.includes('href="?pageAfter=" onmouseover="'), false)
+  })
+})
 
 describe('Collection pagination', () => {
   test('the dereferencing deadline cancels the combined existence/type probe', async () => {
@@ -225,14 +271,14 @@ describe('Collection pagination', () => {
       for (const [host, count] of [['a.example', 2], ['b.example', 1]]) {
         const response = await server.inject({ method: 'GET', url: '/elcom/electricityprice/observation/', headers: { host } })
         assert.equal(response.statusCode, 200)
-        assert.ok(response.body.includes('Collection overview:'))
+        assert.ok(response.body.includes('aria-label="Collection pages"'))
         assert.equal([...response.body.matchAll(/href="https:\/\/energy\.ld\.admin\.ch\/elcom\/electricityprice\/observation\/\d"/g)].length, count)
       }
       const start = calls.length
       const response = await server.inject({ method: 'GET', url: '/elcom/electricityprice/observation/', headers: { host: 'c.example' } })
       assert.equal(response.statusCode, 200)
       assert.ok(response.body.includes('Ordinary description'))
-      assert.equal(response.body.includes('Collection overview:'), false)
+      assert.equal(response.body.includes('aria-label="Collection pages"'), false)
       assert.ok(calls.slice(start).some(call => call.sparql.startsWith('DESCRIBE')))
       assert.ok(calls.slice(start).every(call => !call.sparql.includes('SELECT DISTINCT ?type')))
       assert.ok(calls.slice(start).every(call => !call.sparql.includes('AS ?isCollection')))
@@ -346,8 +392,11 @@ describe('Collection pagination', () => {
       assert.notEqual(result.status, 404)
       const context = JSON.parse(result.body)
       assert.equal(context.pagination.count, 3)
-      assert.ok(context.dataset.includes('Next page'))
-      assert.ok(context.dataset.includes('complete N-Triples description'))
+      assert.ok(context.dataset.includes('aria-label="Next page"'))
+      assert.equal(context.dataset.includes('Download full description'), false)
+      assert.equal(context.dataset.match(/aria-label="Collection pages"/g)?.length, 1)
+      assert.ok(context.dataset.indexOf('aria-label="Collection pages"') < context.dataset.indexOf(members[0]))
+      assert.equal(context.dataset.includes('Collection overview:'), false)
       assert.ok(context.dataset.includes(members[0]))
       assert.equal(context.dataset.includes(members[3]), false)
       assert.equal(context.jsonld, '')
