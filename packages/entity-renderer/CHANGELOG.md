@@ -1,5 +1,39 @@
 # @zazuko/trifid-renderer-entity
 
+## 7.2.0
+
+### Minor Changes
+
+- 8025f5f: Forward Trifid's existing selected language to the shared literal formatters,
+  including the lang query override. Validate opt-in formatting configuration and
+  reject older shared-component releases that do not support it. Requires the
+  shared component @lindas/rdf-entity-webcomponent 4.8.0, now included in the dependency
+  range and lockfile.
+- 561baec: Render collection navigation inside its membership property's value column,
+  scoped to the current resource and rewritten predicate. Keep that property
+  separate in compact mode and retain controls for empty pages. Other properties,
+  queries, full-page navigation and RDF exports retain their existing behaviour.
+  Uses @lindas/rdf-entity-webcomponent 4.9.0 for the generic rowControls extension.
+
+### Patch Changes
+
+- 561baec: Replace verbose collection navigation with accessible previous/next arrows and
+  the page number and displayed record range, above the members and aligned to the
+  right. Carry the display position in generated links without extra queries or
+  offsets. Legacy cursor-only links retain a count-only summary. RDF exports are unchanged.
+- 8025f5f: Use the configured label properties for external label batches, including
+  `rdfs:label` fallback when `schema:name` is absent. Preserve the existing property,
+  language and local-label precedence without additional per-term queries. Avoid
+  external lookups for terms that already have a usable local label.
+- 8025f5f: Style resource-label language fallback badges emitted by the shared RDF entity
+  component. Technical-mode mismatches use a subtle, themeable amber highlight.
+- 8025f5f: Prefer normal word boundaries in the stock resource-page layout and use emergency
+  wrapping for long IRIs and identifiers. Keep narrow flex columns contained and
+  preserve preformatted content with local scrolling.
+- Updated dependencies [560d7fa]
+- Updated dependencies [d1ee4aa]
+  - @lindas/trifid-core@7.1.9
+
 ## 7.1.5
 
 ### Patch Changes
