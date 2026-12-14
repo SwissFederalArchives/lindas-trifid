@@ -51,6 +51,34 @@ plugins:
       embedNamedNodes: false
 ```
 
+### Label properties and fallback
+
+The ordered `labelProperties` list controls both labels already present in the
+resource description and external label lookups. Its default remains the shared
+component's list: `foaf:name`, `skos:prefLabel`, `schema:name`, then `rdfs:label`.
+Consequently, a linked resource with only `rdfs:label` receives its human-readable
+name without replacing a preferred `schema:name` when both are available.
+
+Configure absolute property IRIs under the entity renderer, for example:
+
+```yaml
+config:
+  labelProperties:
+    - http://schema.org/name
+    - http://www.w3.org/2000/01/rdf-schema#label
+  labelLoader:
+    chunkSize: 30
+    concurrency: 2
+```
+
+IRI strings and RDF/JS named nodes are accepted; an empty list disables label
+selection/lookups. Invalid property IRIs fail when the renderer is created.
+External labels are fetched from named graphs in one bounded query per batch,
+with the same namespace restrictions, timeout, cancellation and POST transport
+as before. Their actual predicates and languages are retained for the existing
+selector. Local labels keep precedence; no cross-request cache is introduced and
+RDF representations are unchanged.
+
 ## Rewriting
 
 You can configure if the plugin needs to perform any rewriting on the result to the SPARQL queries.
