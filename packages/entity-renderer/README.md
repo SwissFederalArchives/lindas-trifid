@@ -292,6 +292,14 @@ labels are still sorted within each page. Preview result rewriting changes displ
 IRIs while cursors query canonical data. Pages are live views, not snapshots across
 concurrent dataset updates.
 
+Generated links also carry `collectionPage`, a validated display position used for
+the page number and item range. It never controls selection or adds COUNT/OFFSET
+queries. The first page always starts at 1; older cursor-only links show only the
+number of items returned. First-page and full-download URLs remove this position.
+Positions follow navigation rather than proving absolute ranks: editing cursor or
+position parameters, or changing the dataset/page size between requests, may shift
+the displayed range. No total page or item count is claimed.
+
 Member ordering compares IRI terms directly instead of applying STR to every sort
 key. This preserves lexical IRI ordering while reducing work in GraphDB. The cursor
 comparison still uses STR for a portable SPARQL string comparison. LIMIT bounds the
@@ -303,6 +311,15 @@ page. Nested blank-node metadata remains available in the complete RDF descripti
 Full-collection graph counts and an implicitly generated partial JSON-LD document
 are omitted from the overview. Navigation is included in the rendered body, so both
 stock and application-specific entity templates receive it.
+
+Navigation is scoped to the current resource and the displayed membership
+predicate, using the shared component's generic `rowControls` extension. It sits
+above that property's values, not above the whole resource. The controlled
+property keeps its own row in compact mode, while other properties group normally.
+An empty page retains its property row and controls without adding RDF triples.
+Only one configured property per resource is paginated, and links still reload
+the full page. This requires `@lindas/rdf-entity-webcomponent` 4.9.0 or later;
+pagination fails at startup with a clear upgrade message if support is missing.
 
 Pagination applies to standard default-dataset DESCRIBE queries and GraphDB's outgoing
 DESCRIBE preset. Custom graph queries, prefix collections, and collections with

@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { describe, test } from 'node:test'
+import { parseFragment, serialize } from 'parse5'
 import rdf from '@lindas/env'
 import { parsers } from '@rdfjs/formats-common'
 import trifid from '@lindas/trifid-core'
 import { loadCollectionPage, supportsCollectionPages, collectionPaginationConfig, collectionStatusQuery, readCollectionStatus } from '../lib/collectionPage.js'
 import factory from '../index.js'
+import { collectionNavigation } from '../renderer/collectionNavigation.js'
 
 const root = 'https://energy.ld.admin.ch/elcom/electricityprice/observation/'
 const memberProperty = rdf.namedNode('https://cube.link/observation')
@@ -47,6 +49,78 @@ const page = (query, params = {}, overrides = {}) => loadCollectionPage({
   query, iri: root, entityRoot: root, request: { query: params }, headers: { cookie: 'endpointName=test' }, pageSize: 3, type: setType.value, membershipPredicate: memberProperty.value, ...overrides,
 })
 const ids = result => [...result.dataset.match(rdf.namedNode(root), memberProperty)].map(quad => quad.object.value)
+const withoutComments = node => {
+  if (node.childNodes) node.childNodes = node.childNodes.filter(child => child.nodeName !== '#comment').map(withoutComments)
+  return node
+}
+const markupWithoutComments = html => serialize(withoutComments(parseFragment(html)))
+const textContent = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(textContent).join('')
+
+describe('Collection navigation presentation', () => {
+  const links = {
+    first: '?lang=de',
+    previous: '?lang=de&pageBefore=previous-cursor',
+    next: '?lang=de&pageAfter=next-cursor',
+    download: '?lang=de&format=nt',
+  }
+  for (const [name, previous, next] of [
+    ['first', undefined, links.next],
+    ['middle', links.previous, links.next],
+    ['last', links.previous, undefined],
+    ['empty', undefined, undefined],
+  ]) {
+    test(`keeps valid arrow navigation on the ${name} page`, () => {
+      const html = markupWithoutComments(collectionNavigation({ ...links, count: name === 'empty' ? 0 : 3, previous, next }))
+      assert.equal(html.includes('rel="prev"'), Boolean(previous))
+      assert.equal(html.includes('rel="next"'), Boolean(next))
+      assert.equal(html.includes('aria-label="First page"'), false)
+      if (previous) assert.ok(html.includes('href="?lang=de&amp;pageBefore=previous-cursor"'))
+      if (next) assert.ok(html.includes('href="?lang=de&amp;pageAfter=next-cursor"'))
+      assert.equal(html.includes('format=nt'), false)
+      assert.equal(html.includes('<p>'), false)
+      const nav = parseFragment(html).childNodes.find(node => node.tagName === 'nav')
+      const visible = textContent(nav).replace(/\s+/g, '')
+      assert.equal(visible, name === 'empty' ? 'Noitems' : '‹3shown›')
+    })
+  }
+
+  test('arrow controls retain descriptive accessible names', () => {
+    const html = markupWithoutComments(collectionNavigation({ ...links, count: 100 }))
+    for (const label of ['Previous page', 'Next page']) {
+      assert.ok(html.includes(`aria-label="${label}"`))
+      assert.ok(html.includes(`title="${label}"`))
+    }
+  })
+
+  test('shows a known page position without claiming a total', () => {
+    const html = markupWithoutComments(collectionNavigation({ ...links, count: 3, number: 2, start: 4, end: 6 }))
+    assert.ok(html.includes('Page 2'))
+    assert.ok(html.includes('Items 4–6'))
+    assert.equal(html.includes('of '), false)
+    const empty = markupWithoutComments(collectionNavigation({ first: links.first, count: 0, number: 1 }))
+    assert.ok(empty.includes('No items'))
+    assert.equal(empty.includes('undefined'), false)
+    assert.equal(empty.includes('1–0'), false)
+    const single = markupWithoutComments(collectionNavigation({ ...links, count: 1, number: 3, start: 7, end: 7 }))
+    assert.ok(single.includes('Item 7'))
+    assert.equal(single.includes('7–7'), false)
+  })
+
+  test('single-page collections show only their item count', () => {
+    const output = markupWithoutComments(collectionNavigation({ count: 16, number: 1, start: 1, end: 16 }))
+    assert.ok(output.includes('16 items'))
+    assert.equal(output.includes('Page 1'), false)
+    assert.equal(output.includes('<a '), false)
+    assert.equal(output.includes('aria-hidden="true"'), false)
+  })
+
+  test('cursor URLs remain escaped data', () => {
+    const next = '?pageAfter=" onmouseover="alert(1)&lang=de'
+    const html = markupWithoutComments(collectionNavigation({ ...links, count: 1, next }))
+    assert.ok(html.includes('href="?pageAfter=&quot; onmouseover=&quot;alert(1)&amp;lang=de"'))
+    assert.equal(html.includes('href="?pageAfter=" onmouseover="'), false)
+  })
+})
 
 describe('Collection pagination', () => {
   test('the dereferencing deadline cancels the combined existence/type probe', async () => {
@@ -225,14 +299,14 @@ describe('Collection pagination', () => {
       for (const [host, count] of [['a.example', 2], ['b.example', 1]]) {
         const response = await server.inject({ method: 'GET', url: '/elcom/electricityprice/observation/', headers: { host } })
         assert.equal(response.statusCode, 200)
-        assert.ok(response.body.includes('Collection overview:'))
+        assert.ok(response.body.includes('aria-label="Collection pages"'))
         assert.equal([...response.body.matchAll(/href="https:\/\/energy\.ld\.admin\.ch\/elcom\/electricityprice\/observation\/\d"/g)].length, count)
       }
       const start = calls.length
       const response = await server.inject({ method: 'GET', url: '/elcom/electricityprice/observation/', headers: { host: 'c.example' } })
       assert.equal(response.statusCode, 200)
       assert.ok(response.body.includes('Ordinary description'))
-      assert.equal(response.body.includes('Collection overview:'), false)
+      assert.equal(response.body.includes('aria-label="Collection pages"'), false)
       assert.ok(calls.slice(start).some(call => call.sparql.startsWith('DESCRIBE')))
       assert.ok(calls.slice(start).every(call => !call.sparql.includes('SELECT DISTINCT ?type')))
       assert.ok(calls.slice(start).every(call => !call.sparql.includes('AS ?isCollection')))
@@ -252,15 +326,63 @@ describe('Collection pagination', () => {
     const second = await page(query, parameters(first.pagination.next))
     const third = await page(query, parameters(second.pagination.next))
     assert.deepEqual([...ids(first), ...ids(second), ...ids(third)], members)
+    assert.deepEqual([first, second, third].map(({ pagination: p }) => [p.number, p.start, p.end]), [[1, 1, 3], [2, 4, 6], [3, 7, 8]])
+    assert.equal(parameters(first.pagination.next).collectionPage, '2')
     assert.equal(first.pagination.previous, undefined)
     assert.equal(third.pagination.next, undefined)
-    assert.deepEqual(ids(await page(query, parameters(third.pagination.previous))), ids(second))
+    const backToSecond = await page(query, parameters(third.pagination.previous))
+    assert.deepEqual(ids(backToSecond), ids(second))
+    assert.deepEqual([backToSecond.pagination.number, backToSecond.pagination.start, backToSecond.pagination.end], [2, 4, 6])
     const backToFirst = await page(query, parameters(second.pagination.previous))
     assert.deepEqual(ids(backToFirst), ids(first))
     assert.equal(backToFirst.pagination.previous, undefined)
+    assert.equal(backToFirst.pagination.number, 1)
+    assert.equal(parameters(third.pagination.first).collectionPage, undefined)
+    assert.equal(parameters(third.pagination.download).collectionPage, undefined)
     assert.ok(calls.filter(call => call.sparql.includes('SELECT ?member')).every(call => call.sparql.endsWith('LIMIT 4')))
     assert.ok(calls.every(call => !call.sparql.includes('DESCRIBE') && !call.sparql.includes('OFFSET')))
     assert.ok(calls.every(call => call.options.headers.cookie === 'endpointName=test'))
+  })
+
+  test('legacy cursor-only URLs retain data and a count without invented position', async () => {
+    const { query } = fixture()
+    const first = await page(query)
+    const params = parameters(first.pagination.next)
+    delete params.collectionPage
+    const legacy = await page(query, params)
+    assert.deepEqual(ids(legacy), members.slice(3, 6))
+    assert.equal(legacy.pagination.count, 3)
+    assert.equal(legacy.pagination.number, undefined)
+    assert.equal(legacy.pagination.start, undefined)
+    assert.equal(legacy.pagination.end, undefined)
+    assert.equal(parameters(legacy.pagination.next).collectionPage, undefined)
+    assert.equal(parameters(legacy.pagination.previous).collectionPage, undefined)
+    assert.ok(markupWithoutComments(collectionNavigation(legacy.pagination)).includes('3 shown'))
+  })
+
+  test('position is display state and does not change data queries or add counting', async () => {
+    const { query, calls } = fixture()
+    const initial = await page(query)
+    const params = parameters(initial.pagination.next)
+    let start = calls.length
+    const normal = await page(query, params)
+    const normalQueries = calls.slice(start).map(call => call.sparql)
+    start = calls.length
+    const changed = await page(query, { ...params, collectionPage: '17' })
+    assert.deepEqual(ids(normal), ids(changed))
+    assert.deepEqual(calls.slice(start).map(call => call.sparql), normalQueries)
+    assert.ok(normalQueries.every(sparql => !/COUNT\s*\(|OFFSET/i.test(sparql)))
+  })
+
+  test('rejects malformed or unsafe display positions before membership queries', async () => {
+    const { query, calls } = fixture()
+    for (const collectionPage of ['', '0', '-1', '01', '1.5', '1e2', 'Infinity', '9007199254740991', '9'.repeat(1000), ['1', '2'], {}]) {
+      await assert.rejects(page(query, { collectionPage }, { isCollection: true }), { statusCode: 400 })
+    }
+    assert.equal(calls.length, 0)
+    const first = await page(query, { collectionPage: '17' })
+    assert.equal(first.pagination.number, 1, 'No cursor always starts at the beginning')
+    assert.equal(first.pagination.start, 1)
   })
 
   test('preview rewriting changes displayed terms but not the canonical page cursor', async () => {
@@ -346,8 +468,12 @@ describe('Collection pagination', () => {
       assert.notEqual(result.status, 404)
       const context = JSON.parse(result.body)
       assert.equal(context.pagination.count, 3)
-      assert.ok(context.dataset.includes('Next page'))
-      assert.ok(context.dataset.includes('complete N-Triples description'))
+      assert.ok(context.dataset.includes('aria-label="Next page"'))
+      assert.equal(context.dataset.includes('Download full description'), false)
+      assert.equal(context.dataset.match(/aria-label="Collection pages"/g)?.length, 1)
+      assert.ok(context.dataset.indexOf('aria-label="Collection pages"') > context.dataset.indexOf(`href="${memberProperty.value}"`))
+      assert.ok(context.dataset.indexOf('aria-label="Collection pages"') < context.dataset.indexOf(members[0]))
+      assert.equal(context.dataset.includes('Collection overview:'), false)
       assert.ok(context.dataset.includes(members[0]))
       assert.equal(context.dataset.includes(members[3]), false)
       assert.equal(context.jsonld, '')
@@ -356,5 +482,68 @@ describe('Collection pagination', () => {
     assert.ok(calls.every(call => !call.sparql.includes('DESCRIBE') && !call.sparql.includes('SELECT ?p ?o ?g')))
     assert.equal(calls.filter(call => call.sparql.includes('AS ?isCollection')).length, 3)
     assert.ok(calls.every(call => !call.sparql.includes('SELECT DISTINCT ?type')))
+  })
+
+  test('controls stay within their property while another multi-valued property remains complete', async () => {
+    for (const empty of [false, true]) {
+      const { query } = fixture()
+      const otherProperty = 'https://example.test/related'
+      const untouched = members.slice(0, 3)
+      const plugin = await factory({
+        config: {
+          rewrite: false,
+          datasetBaseUrl: '',
+          compactMode: true,
+          triplestoreBackend: 'graphdb',
+          collectionPagination: { type: setType.value, membershipPredicate: memberProperty.value, pageSize: 3 },
+        },
+        query: async (sparql, options) => {
+          if (empty && sparql.includes('SELECT ?member')) return []
+          const result = await query(sparql, options)
+          if (sparql.includes('SELECT DISTINCT ?p ?o')) {
+            return [...result, ...untouched.map(iri => ({ p: rdf.namedNode(otherProperty), o: rdf.namedNode(iri) }))]
+          }
+          return result
+        },
+        logger: { debug() {}, info() {}, warn() {}, error(error) { throw error } },
+        render: async (_request, _path, context) => JSON.stringify(context),
+      })
+      let context
+      const reply = {
+        type() { return this },
+        send(body) { context = JSON.parse(body); return this },
+        status() { return this },
+        callNotFound() { throw new Error('Unexpected not found') },
+      }
+      await (await plugin.routeHandler())({
+        url: '/elcom/electricityprice/observation/',
+        hostname: 'energy.ld.admin.ch',
+        protocol: 'https',
+        cookies: {},
+        query: {},
+        headers: { accept: 'text/html' },
+        session: new Map(),
+      }, reply)
+      assert.equal(context.pagination.count, empty ? 0 : 3)
+      assert.equal(context.dataset.match(/class="row-controls"/g)?.length, 1)
+      assert.equal(context.dataset.match(/aria-label="Collection pages"/g)?.length, 1)
+      assert.ok(context.dataset.indexOf('class="row-controls"') > context.dataset.indexOf(`href="${memberProperty.value}"`))
+      for (const iri of untouched) {
+        assert.equal(context.dataset.split(`href="${iri}"`).length - 1, empty ? 1 : 2)
+      }
+      assert.ok(context.dataset.includes(`href="${otherProperty}"`))
+      assert.equal(context.dataset.includes('No items'), empty)
+    }
+  })
+
+  test('pagination targets the displayed membership predicate after namespace rewriting', async () => {
+    const { query } = fixture()
+    const predicate = 'https://energy.ld.admin.ch/relation/member'
+    const result = await page(query, {}, {
+      membershipPredicate: predicate,
+      rewriteResponse: [{ find: 'https://energy.ld.admin.ch/', replace: 'https://test.energy.ld.admin.ch/' }],
+    })
+    assert.equal(result.pagination.property, 'https://test.energy.ld.admin.ch/relation/member')
+    assert.equal([...result.dataset.match(null, rdf.namedNode(result.pagination.property))].length, 3)
   })
 })
