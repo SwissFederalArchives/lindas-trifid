@@ -1,6 +1,23 @@
-import { ns } from '@lindas/rdf-entity-webcomponent/src/namespaces.js'
+import { DEFAULT_LABEL_PROPERTIES } from '@lindas/rdf-entity-webcomponent/src/builder/entityBuilder.js'
 import rdf from '@lindas/env'
 import { parsers } from '@rdfjs/formats-common'
+
+const sparqlIri = value => {
+  if (typeof value !== 'string' || !/^[a-z][a-z0-9+.-]*:/i.test(value) || [...value].some(character => character.codePointAt(0) <= 0x20) || /[<>"{}|^`\\]/.test(value)) {
+    throw new Error('Label lookup requires absolute RDF IRIs')
+  }
+  return `<${value}>`
+}
+
+/** Use the same ordered property list for local labels and batched lookups. */
+const normalizeLabelProperties = (values = DEFAULT_LABEL_PROPERTIES) => {
+  if (!Array.isArray(values)) throw new Error('labelProperties must be an array of absolute RDF IRIs')
+  return [...rdf.termSet(values.map(value => {
+    const iri = typeof value === 'string' ? value : value?.termType === 'NamedNode' ? value.value : undefined
+    sparqlIri(iri)
+    return rdf.namedNode(iri)
+  }))]
+}
 
 /**
  * labelNamespace: If specified, only fetches labels for iris starting with this
@@ -17,6 +34,7 @@ class LabelLoader {
       rewriteResponse,
       labelNamespace,
       labelNamespaces,
+      labelProperties,
       chunkSize,
       concurrency,
       timeout,
@@ -33,6 +51,7 @@ class LabelLoader {
     this.headers = headers
 
     this.labelNamespaces = labelNamespace ? [labelNamespace] : labelNamespaces
+    this.labelProperties = normalizeLabelProperties(labelProperties)
     this.chunkSize = chunkSize || 30
     this.concurrency = concurrency || 2
     this.timeout = timeout || 1000
@@ -42,6 +61,7 @@ class LabelLoader {
   }
 
   labelFilter (pointer, term) {
+    if (this.labelProperties.length === 0) return false
     const inNamespaces = (term) => {
       if (!this.labelNamespaces || this.labelNamespaces.length === 0) {
         return true
@@ -56,8 +76,10 @@ class LabelLoader {
 
     if (term.termType === 'NamedNode') {
       if (inNamespaces(term)) {
-        const terms = pointer.node(term).out(ns.schema.name).terms
-        return terms.length === 0
+        // getLabel accepts string literals in any selected language, including
+        // fallback languages. A local label already takes priority over external
+        // labels, so avoid fetching another one for that term.
+        return !this.labelProperties.some(property => pointer.node(term).out(property, { language: ['*'] }).terms.length)
       }
     }
     return false
@@ -78,17 +100,21 @@ class LabelLoader {
   }
 
   async fetchLabels (iris, signal, target) {
-    const uris = iris.map((x) => `<${this.replaceIri(x.value)}> `).join(' ')
+    const uris = iris.map(x => `${sparqlIri(this.replaceIri(x.value))} `).join(' ')
+    const properties = this.labelProperties.map(property => sparqlIri(property.value)).join(' ')
     this.logger?.debug(`Fetching labels for terms without label: ${uris}`)
     const response = await this.query(`
-PREFIX schema: <http://schema.org/>
-
 CONSTRUCT {
-  ?uri schema:name ?label .
+  ?uri ?labelProperty ?label .
 } WHERE {
   GRAPH ?g {
-    ?uri schema:name ?label
+    ?uri ?labelProperty ?label .
     VALUES ?uri { ${uris} }
+    VALUES ?labelProperty { ${properties} }
+    FILTER(DATATYPE(?label) IN (
+      <http://www.w3.org/2001/XMLSchema#string>,
+      <http://www.w3.org/1999/02/22-rdf-syntax-ns#langString>
+    ))
   }
 }`, { ask: false, rewriteResponse: this.rewriteResponse, headers: this.headers, signal, operation: this.operation })
     // Make sure the Content-Type is lower case and without parameters (e.g. charset)
@@ -148,4 +174,4 @@ CONSTRUCT {
   }
 }
 
-export { LabelLoader }
+export { LabelLoader, normalizeLabelProperties }

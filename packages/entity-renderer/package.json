@@ -38,13 +38,14 @@
     "@lindas/trifid-core": "^7.1.8",
     "@lindas/env": "^3.0.1",
     "@lindas/prefixes": "^2.4.0",
-    "@lindas/rdf-entity-webcomponent": "^0.7.7"
+    "@lindas/rdf-entity-webcomponent": "^4.8.0"
   },
   "devDependencies": {
     "@rdfjs/types": "^2.0.1",
     "c8": "^10.1.3",
     "@lindas/trifid-handler-fetch": "^7.1.3",
-    "@lindas/trifid-plugin-yasgui": "^7.1.3"
+    "@lindas/trifid-plugin-yasgui": "^7.1.3",
+    "oxigraph": "^0.5.2"
   },
   "files": [
     "index.js",

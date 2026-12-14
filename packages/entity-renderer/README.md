@@ -51,6 +51,34 @@ plugins:
       embedNamedNodes: false
 ```
 
+### Label properties and fallback
+
+The ordered `labelProperties` list controls both labels already present in the
+resource description and external label lookups. Its default remains the shared
+component's list: `foaf:name`, `skos:prefLabel`, `schema:name`, then `rdfs:label`.
+Consequently, a linked resource with only `rdfs:label` receives its human-readable
+name without replacing a preferred `schema:name` when both are available.
+
+Configure absolute property IRIs under the entity renderer, for example:
+
+```yaml
+config:
+  labelProperties:
+    - http://schema.org/name
+    - http://www.w3.org/2000/01/rdf-schema#label
+  labelLoader:
+    chunkSize: 30
+    concurrency: 2
+```
+
+IRI strings and RDF/JS named nodes are accepted; an empty list disables label
+selection/lookups. Invalid property IRIs fail when the renderer is created.
+External labels are fetched from named graphs in one bounded query per batch,
+with the same namespace restrictions, timeout, cancellation and POST transport
+as before. Their actual predicates and languages are retained for the existing
+selector. Local labels keep precedence; no cross-request cache is introduced and
+RDF representations are unchanged.
+
 ## Rewriting
 
 You can configure if the plugin needs to perform any rewriting on the result to the SPARQL queries.
@@ -174,6 +202,40 @@ npm run example-instance
 
 And go to http://localhost:3000/ to see the result.
 
+
+### Literal formatting
+
+`literalFormatting` enables the shared component's generic literal formatters when
+configured as an object; it is disabled by default. Configure it under `globals`
+to share rules with every namespace renderer:
+
+```yaml
+globals:
+  literalFormatting:
+    timeZone: UTC
+    properties:
+      https://example.org/identifier:
+        renderer: identifier
+    datatypes:
+      https://example.org/Missing:
+        renderer: missingValue
+```
+
+Built-in XSD date/dateTime, numeric and boolean rules come from the shared
+`@lindas/rdf-entity-webcomponent` package. Property rules override datatype rules;
+`false` disables a rule or the whole feature. The library keeps unknown/invalid
+values raw, preserves numeric precision by default and renders identifiers in
+monospace. It does not modify the RDF dataset or RDF representations.
+
+The existing selected Trifid language is forwarded directly as the formatting
+locale, including `?lang=...`. `?highlightLanguage` affects label highlighting;
+it does not independently change the formatting locale. No locale map or new
+locale selector is introduced. Formatting performs no SPARQL queries. Intl helpers
+are reused within a render without caching RDF data between requests.
+
+This option requires `@lindas/rdf-entity-webcomponent` 4.8.0 or later, included in
+this package's dependency and lockfile. Startup rejects an unsupported library
+when the option is enabled. Geometry rendering is excluded.
 
 ### Request deadlines
 
