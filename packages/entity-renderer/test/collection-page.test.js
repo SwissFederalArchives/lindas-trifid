@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { describe, test } from 'node:test'
+import { parseFragment, serialize } from 'parse5'
 import rdf from '@lindas/env'
 import { parsers } from '@rdfjs/formats-common'
 import trifid from '@lindas/trifid-core'
@@ -48,6 +49,12 @@ const page = (query, params = {}, overrides = {}) => loadCollectionPage({
   query, iri: root, entityRoot: root, request: { query: params }, headers: { cookie: 'endpointName=test' }, pageSize: 3, type: setType.value, membershipPredicate: memberProperty.value, ...overrides,
 })
 const ids = result => [...result.dataset.match(rdf.namedNode(root), memberProperty)].map(quad => quad.object.value)
+const withoutComments = node => {
+  if (node.childNodes) node.childNodes = node.childNodes.filter(child => child.nodeName !== '#comment').map(withoutComments)
+  return node
+}
+const markupWithoutComments = html => serialize(withoutComments(parseFragment(html)))
+const textContent = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(textContent).join('')
 
 describe('Collection navigation presentation', () => {
   const links = {
@@ -56,18 +63,6 @@ describe('Collection navigation presentation', () => {
     next: '?lang=de&pageAfter=next-cursor',
     download: '?lang=de&format=nt',
   }
-  const clean = (html) => {
-    let previous
-    let current = html
-
-    do {
-      previous = current
-      current = current.replace(/<!--[\s\S]*?-->/g, '')
-    } while (current !== previous)
-
-    return current
-  }
-
   for (const [name, previous, next] of [
     ['first', undefined, links.next],
     ['middle', links.previous, links.next],
@@ -75,7 +70,7 @@ describe('Collection navigation presentation', () => {
     ['empty', undefined, undefined],
   ]) {
     test(`keeps valid arrow navigation on the ${name} page`, () => {
-      const html = clean(collectionNavigation({ ...links, count: name === 'empty' ? 0 : 3, previous, next }))
+      const html = markupWithoutComments(collectionNavigation({ ...links, count: name === 'empty' ? 0 : 3, previous, next }))
       assert.equal(html.includes('rel="prev"'), Boolean(previous))
       assert.equal(html.includes('rel="next"'), Boolean(next))
       assert.equal(html.includes('aria-label="First page"'), false)
@@ -83,14 +78,14 @@ describe('Collection navigation presentation', () => {
       if (next) assert.ok(html.includes('href="?lang=de&amp;pageAfter=next-cursor"'))
       assert.equal(html.includes('format=nt'), false)
       assert.equal(html.includes('<p>'), false)
-      const navHtml = html.match(/<nav[\s\S]*?<\/nav>/)[0]
-      const visible = new DOMParser().parseFromString(navHtml, 'text/html').body.textContent.replace(/\s+/g, '')
+      const nav = parseFragment(html).childNodes.find(node => node.tagName === 'nav')
+      const visible = textContent(nav).replace(/\s+/g, '')
       assert.equal(visible, name === 'empty' ? 'Noitems' : '‹3shown›')
     })
   }
 
   test('arrow controls retain descriptive accessible names', () => {
-    const html = clean(collectionNavigation({ ...links, count: 100 }))
+    const html = markupWithoutComments(collectionNavigation({ ...links, count: 100 }))
     for (const label of ['Previous page', 'Next page']) {
       assert.ok(html.includes(`aria-label="${label}"`))
       assert.ok(html.includes(`title="${label}"`))
@@ -98,21 +93,21 @@ describe('Collection navigation presentation', () => {
   })
 
   test('shows a known page position without claiming a total', () => {
-    const html = clean(collectionNavigation({ ...links, count: 3, number: 2, start: 4, end: 6 }))
+    const html = markupWithoutComments(collectionNavigation({ ...links, count: 3, number: 2, start: 4, end: 6 }))
     assert.ok(html.includes('Page 2'))
     assert.ok(html.includes('Items 4–6'))
     assert.equal(html.includes('of '), false)
-    const empty = clean(collectionNavigation({ first: links.first, count: 0, number: 1 }))
+    const empty = markupWithoutComments(collectionNavigation({ first: links.first, count: 0, number: 1 }))
     assert.ok(empty.includes('No items'))
     assert.equal(empty.includes('undefined'), false)
     assert.equal(empty.includes('1–0'), false)
-    const single = clean(collectionNavigation({ ...links, count: 1, number: 3, start: 7, end: 7 }))
+    const single = markupWithoutComments(collectionNavigation({ ...links, count: 1, number: 3, start: 7, end: 7 }))
     assert.ok(single.includes('Item 7'))
     assert.equal(single.includes('7–7'), false)
   })
 
   test('single-page collections show only their item count', () => {
-    const output = clean(collectionNavigation({ count: 16, number: 1, start: 1, end: 16 }))
+    const output = markupWithoutComments(collectionNavigation({ count: 16, number: 1, start: 1, end: 16 }))
     assert.ok(output.includes('16 items'))
     assert.equal(output.includes('Page 1'), false)
     assert.equal(output.includes('<a '), false)
@@ -121,7 +116,7 @@ describe('Collection navigation presentation', () => {
 
   test('cursor URLs remain escaped data', () => {
     const next = '?pageAfter=" onmouseover="alert(1)&lang=de'
-    const html = clean(collectionNavigation({ ...links, count: 1, next }))
+    const html = markupWithoutComments(collectionNavigation({ ...links, count: 1, next }))
     assert.ok(html.includes('href="?pageAfter=&quot; onmouseover=&quot;alert(1)&amp;lang=de"'))
     assert.equal(html.includes('href="?pageAfter=" onmouseover="'), false)
   })
@@ -362,13 +357,7 @@ describe('Collection pagination', () => {
     assert.equal(legacy.pagination.end, undefined)
     assert.equal(parameters(legacy.pagination.next).collectionPage, undefined)
     assert.equal(parameters(legacy.pagination.previous).collectionPage, undefined)
-    let navigation = collectionNavigation(legacy.pagination)
-    let previousNavigation
-    do {
-      previousNavigation = navigation
-      navigation = navigation.replace(/<!--[\s\S]*?-->/g, '')
-    } while (navigation !== previousNavigation)
-    assert.ok(navigation.includes('3 shown'))
+    assert.ok(markupWithoutComments(collectionNavigation(legacy.pagination)).includes('3 shown'))
   })
 
   test('position is display state and does not change data queries or add counting', async () => {
