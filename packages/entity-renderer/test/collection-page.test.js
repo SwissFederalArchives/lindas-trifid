@@ -74,7 +74,7 @@ describe('Collection navigation presentation', () => {
       assert.equal(html.includes('format=nt'), false)
       assert.equal(html.includes('<p>'), false)
       const visible = html.match(/<nav[\s\S]*?<\/nav>/)[0].replace(/<[^>]*>/g, '').replace(/\s+/g, '')
-      assert.equal(visible, `‹${name === 'empty' ? 0 : 3}shown›`)
+      assert.equal(visible, name === 'empty' ? 'Noitems' : '‹3shown›')
     })
   }
 
@@ -98,6 +98,14 @@ describe('Collection navigation presentation', () => {
     const single = clean(collectionNavigation({ ...links, count: 1, number: 3, start: 7, end: 7 }))
     assert.ok(single.includes('Item 7'))
     assert.equal(single.includes('7–7'), false)
+  })
+
+  test('single-page collections show only their item count', () => {
+    const output = clean(collectionNavigation({ count: 16, number: 1, start: 1, end: 16 }))
+    assert.ok(output.includes('16 items'))
+    assert.equal(output.includes('Page 1'), false)
+    assert.equal(output.includes('<a '), false)
+    assert.equal(output.includes('aria-hidden="true"'), false)
   })
 
   test('cursor URLs remain escaped data', () => {
@@ -457,6 +465,7 @@ describe('Collection pagination', () => {
       assert.ok(context.dataset.includes('aria-label="Next page"'))
       assert.equal(context.dataset.includes('Download full description'), false)
       assert.equal(context.dataset.match(/aria-label="Collection pages"/g)?.length, 1)
+      assert.ok(context.dataset.indexOf('aria-label="Collection pages"') > context.dataset.indexOf(`href="${memberProperty.value}"`))
       assert.ok(context.dataset.indexOf('aria-label="Collection pages"') < context.dataset.indexOf(members[0]))
       assert.equal(context.dataset.includes('Collection overview:'), false)
       assert.ok(context.dataset.includes(members[0]))
@@ -467,5 +476,68 @@ describe('Collection pagination', () => {
     assert.ok(calls.every(call => !call.sparql.includes('DESCRIBE') && !call.sparql.includes('SELECT ?p ?o ?g')))
     assert.equal(calls.filter(call => call.sparql.includes('AS ?isCollection')).length, 3)
     assert.ok(calls.every(call => !call.sparql.includes('SELECT DISTINCT ?type')))
+  })
+
+  test('controls stay within their property while another multi-valued property remains complete', async () => {
+    for (const empty of [false, true]) {
+      const { query } = fixture()
+      const otherProperty = 'https://example.test/related'
+      const untouched = members.slice(0, 3)
+      const plugin = await factory({
+        config: {
+          rewrite: false,
+          datasetBaseUrl: '',
+          compactMode: true,
+          triplestoreBackend: 'graphdb',
+          collectionPagination: { type: setType.value, membershipPredicate: memberProperty.value, pageSize: 3 },
+        },
+        query: async (sparql, options) => {
+          if (empty && sparql.includes('SELECT ?member')) return []
+          const result = await query(sparql, options)
+          if (sparql.includes('SELECT DISTINCT ?p ?o')) {
+            return [...result, ...untouched.map(iri => ({ p: rdf.namedNode(otherProperty), o: rdf.namedNode(iri) }))]
+          }
+          return result
+        },
+        logger: { debug() {}, info() {}, warn() {}, error(error) { throw error } },
+        render: async (_request, _path, context) => JSON.stringify(context),
+      })
+      let context
+      const reply = {
+        type() { return this },
+        send(body) { context = JSON.parse(body); return this },
+        status() { return this },
+        callNotFound() { throw new Error('Unexpected not found') },
+      }
+      await (await plugin.routeHandler())({
+        url: '/elcom/electricityprice/observation/',
+        hostname: 'energy.ld.admin.ch',
+        protocol: 'https',
+        cookies: {},
+        query: {},
+        headers: { accept: 'text/html' },
+        session: new Map(),
+      }, reply)
+      assert.equal(context.pagination.count, empty ? 0 : 3)
+      assert.equal(context.dataset.match(/class="row-controls"/g)?.length, 1)
+      assert.equal(context.dataset.match(/aria-label="Collection pages"/g)?.length, 1)
+      assert.ok(context.dataset.indexOf('class="row-controls"') > context.dataset.indexOf(`href="${memberProperty.value}"`))
+      for (const iri of untouched) {
+        assert.equal(context.dataset.split(`href="${iri}"`).length - 1, empty ? 1 : 2)
+      }
+      assert.ok(context.dataset.includes(`href="${otherProperty}"`))
+      assert.equal(context.dataset.includes('No items'), empty)
+    }
+  })
+
+  test('pagination targets the displayed membership predicate after namespace rewriting', async () => {
+    const { query } = fixture()
+    const predicate = 'https://energy.ld.admin.ch/relation/member'
+    const result = await page(query, {}, {
+      membershipPredicate: predicate,
+      rewriteResponse: [{ find: 'https://energy.ld.admin.ch/', replace: 'https://test.energy.ld.admin.ch/' }],
+    })
+    assert.equal(result.pagination.property, 'https://test.energy.ld.admin.ch/relation/member')
+    assert.equal([...result.dataset.match(null, rdf.namedNode(result.pagination.property))].length, 3)
   })
 })

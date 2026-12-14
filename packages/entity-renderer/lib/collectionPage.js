@@ -153,6 +153,7 @@ export const loadCollectionPage = async ({ query, iri, entityRoot, request, head
     dataset,
     pagination: {
       count: members.length,
+      property: rewriteTerm(rdf.namedNode(membershipPredicate), rewriteResponse).value,
       number,
       start: number !== undefined && members.length ? (number - 1) * pageSize + 1 : undefined,
       end: number !== undefined && members.length ? (number - 1) * pageSize + members.length : undefined,

@@ -11,7 +11,7 @@ import { getAcceptHeader } from './lib/headers.js'
 import { checkDatasetBaseUrl } from './lib/base.js'
 import { streamNTriples } from './lib/streamNTriples.js'
 import { loadCollectionPage, supportsCollectionPages, collectionPaginationConfig, collectionStatusQuery, readCollectionStatus } from './lib/collectionPage.js'
-import { collectionNavigation } from './renderer/collectionNavigation.js'
+import { collectionNavigationTemplate } from './renderer/collectionNavigation.js'
 
 import { createEntityRenderer } from './renderer/entity.js'
 import { createMetadataProvider } from './renderer/metadata.js'
@@ -94,7 +94,7 @@ const factory = async (trifid) => {
       container: collectionStatusQuery(mergedConfig.containerExistsQuery, mergedConfig.containerGraphQuery, collectionPagination.type),
     }
     : {}
-  const entityRenderer = createEntityRenderer({ options: config, logger, query: querySparql })
+  const entityRenderer = createEntityRenderer({ options: config, logger, query: querySparql, requireRowControls: Boolean(collectionPagination) })
   const metadataProvider = createMetadataProvider({ options: config })
 
   const { path, ignorePaths, rewrite: rewriteConfigValue, datasetBaseUrl: datasetBaseUrlValue, allowEndpointSwitch: allowEndpointSwitchConfigValue } = config
@@ -448,16 +448,22 @@ const factory = async (trifid) => {
               headers: queryHeaders,
               signal,
               entityRoot,
+              rowControls: page
+                ? [{
+                  subject: rdf.namedNode(entityRoot),
+                  predicate: rdf.namedNode(page.pagination.property),
+                  render: () => collectionNavigationTemplate(page.pagination),
+                }]
+                : undefined,
             },
           )
           signal.throwIfAborted()
           const metadata = page ? {} : await metadataProvider(request, { dataset })
           const jsonldSerialized = page ? '' : await sparqlSerializeQuadStream(dataset.toStream(), 'application/ld+json')
-          const navigation = page ? collectionNavigation(page.pagination) : ''
 
           dereferencedCounter.add(1, { format: 'text/html', endpoint_name: endpointName })
           reply.type('text/html').send(await render(request, entityTemplatePath, {
-            dataset: `${navigation}${entityHtml}`,
+            dataset: entityHtml,
             entityLabel,
             entityUrl,
             metadata,

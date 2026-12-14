@@ -36,7 +36,10 @@ const toBoolean = (val) => {
 /**
  * Render HTML.
  */
-const createEntityRenderer = ({ options = {}, logger, query }) => {
+const createEntityRenderer = ({ options = {}, logger, query, requireRowControls = false }) => {
+  if (requireRowControls && typeof sharedRenderer.getRowControl !== 'function') {
+    throw new Error('collectionPagination requires a release of @lindas/rdf-entity-webcomponent with rowControls support')
+  }
   if (options.literalFormatting !== undefined && options.literalFormatting !== null && options.literalFormatting !== false) {
     if (typeof sharedRenderer.validateLiteralFormatting !== 'function') {
       throw new Error('literalFormatting requires a release of @lindas/rdf-entity-webcomponent with literal formatting support')
@@ -44,9 +47,10 @@ const createEntityRenderer = ({ options = {}, logger, query }) => {
     sharedRenderer.validateLiteralFormatting(options.literalFormatting)
   }
   const labelProperties = normalizeLabelProperties(options.labelProperties)
-  return async (req, { dataset, rewriteResponse, replaceIri, entityRoot, headers, signal }) => {
+  return async (req, { dataset, rewriteResponse, replaceIri, entityRoot, headers, signal, rowControls }) => {
     const currentLanguage = req.query.lang || req.session.get('currentLanguage') || req.session.get('defaultLanguage') || 'en'
     const rendererConfig = { ...DEFAULTS, ...options, labelProperties }
+    if (rowControls) rendererConfig.rowControls = rowControls
     // Reuse the host's existing language selection; there is no formatting locale map.
     rendererConfig.locale = currentLanguage
 

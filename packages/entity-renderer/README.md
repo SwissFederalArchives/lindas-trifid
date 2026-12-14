@@ -312,6 +312,15 @@ Full-collection graph counts and an implicitly generated partial JSON-LD documen
 are omitted from the overview. Navigation is included in the rendered body, so both
 stock and application-specific entity templates receive it.
 
+Navigation is scoped to the current resource and the displayed membership
+predicate, using the shared component's generic `rowControls` extension. It sits
+above that property's values, not above the whole resource. The controlled
+property keeps its own row in compact mode, while other properties group normally.
+An empty page retains its property row and controls without adding RDF triples.
+Only one configured property per resource is paginated, and links still reload
+the full page. This requires `@lindas/rdf-entity-webcomponent` 4.9.0 or later;
+pagination fails at startup with a clear upgrade message if support is missing.
+
 Pagination applies to standard default-dataset DESCRIBE queries and GraphDB's outgoing
 DESCRIBE preset. Custom graph queries, prefix collections, and collections with
 non-IRI members retain their configured description path. The default dataset must
