@@ -107,18 +107,18 @@ const factory = async (trifid) => {
 
   /**
    * Map of dataset base URLs with their rewrite configuration.
-   * @type {Map<string, { rewrite: boolean, replaceIri: (iri: string) => string, iriOrigin: (iri: string) => string, datasetBaseUrl: string }>}
+   * @type {Map<string, { rewrite: boolean, replaceIri: (iri: string) => string, datasetBaseUrl: string }>}
    */
   const dbu = new Map()
   if (datasetBaseUrls.length === 0) {
-    dbu.set('default', { rewrite: rewriteConfigValue, replaceIri: (iri) => iri, iriOrigin: (iri) => iri, datasetBaseUrl: '' })
+    dbu.set('default', { rewrite: rewriteConfigValue, replaceIri: (iri) => iri, datasetBaseUrl: '' })
     logger.debug('No datasetBaseUrl provided, no rewriting will be done')
   }
   datasetBaseUrls.forEach((value) => {
     const rewriteConfig = sparqlGetRewriteConfiguration(rewriteConfigValue, value)
     // Just to have all the fields explicitly defined
-    const { rewrite: rewriteValue, replaceIri, iriOrigin, datasetBaseUrl } = rewriteConfig
-    dbu.set(value, { rewrite: rewriteValue, replaceIri, iriOrigin, datasetBaseUrl })
+    const { rewrite: rewriteValue, replaceIri, datasetBaseUrl } = rewriteConfig
+    dbu.set(value, { rewrite: rewriteValue, replaceIri, datasetBaseUrl })
 
     logger.debug(`Rewriting is ${rewriteValue ? 'enabled' : 'disabled'} for '${value}' dataset base URL`)
   })
@@ -193,10 +193,9 @@ const factory = async (trifid) => {
         iriUrl.search = ''
         iriUrl.searchParams.forEach((_value, key) => iriUrl.searchParams.delete(key))
         const iriUrlString = iriUrl.toString()
+        const requestOrigin = `${iriUrl.origin}/`
 
         let iri
-        let iriOrigin
-        let replaceIri
         let rewriteValue
         let datasetBaseUrl
         let isContainer
@@ -218,8 +217,6 @@ const factory = async (trifid) => {
             : { exists: await query(replaceIriInQuery(askQuery, tmpIri), { ask: true, headers: queryHeaders }) }
           const { exists } = status
           if (exists) {
-            iriOrigin = value.iriOrigin
-            replaceIri = value.replaceIri
             rewriteValue = value.rewrite
             datasetBaseUrl = value.datasetBaseUrl
             isContainer = tmpIsContainer
@@ -235,12 +232,12 @@ const factory = async (trifid) => {
           ? [
             ...additionalRewrites.map(({ find, replace }) => {
               if (!replace) {
-                return { find, replace: iriOrigin(iriUrlString) }
+                return { find, replace: requestOrigin }
               } else {
                 return { find, replace }
               }
             }),
-            { find: datasetBaseUrl, replace: iriOrigin(iriUrlString) },
+            { find: datasetBaseUrl, replace: requestOrigin },
           ]
           : []
 
@@ -279,7 +276,7 @@ const factory = async (trifid) => {
             }
           }
 
-          const entityRoot = rewriteOutput ? iri.replace(datasetBaseUrl, iriOrigin(iriUrlString)) : iri
+          const entityRoot = rewriteOutput ? iri.replace(datasetBaseUrl, requestOrigin) : iri
           const describeQuery = isContainer ? mergedConfig.containerGraphQuery : mergedConfig.resourceGraphQuery
           const page = collectionPagination && !sparqlSupportedTypes.includes(acceptHeader) && supportsCollectionPages(describeQuery)
             ? await loadCollectionPage({ ...collectionPagination, query, iri, entityRoot, request, headers: queryHeaders, rewriteResponse, isCollection })
@@ -438,13 +435,14 @@ const factory = async (trifid) => {
             }
           }
 
+          // Reverse the page's namespace mapping for labels, preserving other origins.
+          const labelOrigin = new RegExp(`^${requestOrigin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
           const { entityHtml, entityLabel, entityUrl } = await entityRenderer(
             request,
             {
               dataset,
               rewriteResponse,
-              // Canonical result terms must be queried unchanged, including other namespaces.
-              replaceIri: rewriteOutput ? replaceIri : (value) => value,
+              replaceIri: rewriteOutput ? (value) => value.replace(labelOrigin, datasetBaseUrl) : (value) => value,
               headers: queryHeaders,
               signal,
               entityRoot,
