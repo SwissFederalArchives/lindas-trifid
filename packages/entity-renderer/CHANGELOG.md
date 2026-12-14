@@ -1,5 +1,14 @@
 # @zazuko/trifid-renderer-entity
 
+## 7.2.1
+
+### Patch Changes
+
+- df8f417: Reverse only the current page's namespace mapping when looking up labels for
+  rewritten HTML. Preserve unrelated IRIs and fragments instead of moving linked
+  resources into the page's namespace. Resource routing and RDF export policies
+  remain unchanged.
+
 ## 7.2.0
 
 ### Minor Changes
