@@ -292,6 +292,14 @@ labels are still sorted within each page. Preview result rewriting changes displ
 IRIs while cursors query canonical data. Pages are live views, not snapshots across
 concurrent dataset updates.
 
+Generated links also carry `collectionPage`, a validated display position used for
+the page number and item range. It never controls selection or adds COUNT/OFFSET
+queries. The first page always starts at 1; older cursor-only links show only the
+number of items returned. First-page and full-download URLs remove this position.
+Positions follow navigation rather than proving absolute ranks: editing cursor or
+position parameters, or changing the dataset/page size between requests, may shift
+the displayed range. No total page or item count is claimed.
+
 Member ordering compares IRI terms directly instead of applying STR to every sort
 key. This preserves lexical IRI ordering while reducing work in GraphDB. The cursor
 comparison still uses STR for a portable SPARQL string comparison. LIMIT bounds the

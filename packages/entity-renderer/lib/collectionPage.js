@@ -60,20 +60,31 @@ const rewriteTerm = (term, replacements) => {
   return term
 }
 
-const linksFor = (request, first, last) => {
+// Position is a display hint carried by generated links, never a query offset.
+const pageNumber = (request, hasCursor, pageSize) => {
+  const value = request.query.collectionPage
+  if (value !== undefined && (typeof value !== 'string' || !/^[1-9]\d{0,15}$/.test(value) || !Number.isSafeInteger((Number(value) + 1) * pageSize))) {
+    throw Object.assign(new Error('Invalid collection page number'), { statusCode: 400 })
+  }
+  return hasCursor ? (value === undefined ? undefined : Number(value)) : 1
+}
+
+const linksFor = (request, first, last, number) => {
   const base = new URLSearchParams(Object.entries(request.query).filter(([, value]) => typeof value === 'string'))
   for (const key of cursorKeys) base.delete(key)
-  const link = (key, value) => {
+  base.delete('collectionPage')
+  const link = (key, value, position) => {
     const params = new URLSearchParams(base)
     if (key) params.set(key, Buffer.from(value, 'utf8').toString('base64url'))
+    if (position !== undefined) params.set('collectionPage', String(position))
     return `?${params}`
   }
   const download = new URLSearchParams(base)
   download.set('format', 'nt')
   return {
     first: link(),
-    previous: first && link('collectionBefore', first),
-    next: last && link('collectionAfter', last),
+    previous: first && link('collectionBefore', first, number > 1 ? number - 1 : undefined),
+    next: last && link('collectionAfter', last, number === undefined ? undefined : number + 1),
     download: `?${download}`,
   }
 }
@@ -103,6 +114,7 @@ export const loadCollectionPage = async ({ query, iri, entityRoot, request, head
   if (after !== undefined && before !== undefined) throw invalidCursor()
   const token = after ?? before
   const cursor = token === undefined ? undefined : decodeCursor(token)
+  const number = pageNumber(request, token !== undefined, pageSize)
   // Non-IRI membership needs the ordinary blank-node description path. Do not
   // silently omit such members or invent dereferenceable identifiers for them.
   const unsupported = await query(`ASK {
@@ -135,12 +147,15 @@ export const loadCollectionPage = async ({ query, iri, entityRoot, request, head
     if (p?.termType === 'NamedNode' && o) dataset.add(rdf.quad(subject, rewriteTerm(p, rewriteResponse), rewriteTerm(o, rewriteResponse)))
   }
   for (const member of members) dataset.add(rdf.quad(subject, rewriteTerm(rdf.namedNode(membershipPredicate), rewriteResponse), rewriteTerm(member, rewriteResponse)))
-  const links = linksFor(request, members[0]?.value, members.at(-1)?.value)
+  const links = linksFor(request, members[0]?.value, members.at(-1)?.value, number)
   const hasExtra = rows.length > pageSize
   return {
     dataset,
     pagination: {
       count: members.length,
+      number,
+      start: number !== undefined && members.length ? (number - 1) * pageSize + 1 : undefined,
+      end: number !== undefined && members.length ? (number - 1) * pageSize + members.length : undefined,
       first: links.first,
       previous: members.length && (before !== undefined ? hasExtra : after !== undefined) ? links.previous : undefined,
       next: members.length && (before !== undefined || hasExtra) ? links.next : undefined,

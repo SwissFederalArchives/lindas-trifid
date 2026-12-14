@@ -86,6 +86,20 @@ describe('Collection navigation presentation', () => {
     }
   })
 
+  test('shows a known page position without claiming a total', () => {
+    const html = clean(collectionNavigation({ ...links, count: 3, number: 2, start: 4, end: 6 }))
+    assert.ok(html.includes('Page 2'))
+    assert.ok(html.includes('Items 4–6'))
+    assert.equal(html.includes('of '), false)
+    const empty = clean(collectionNavigation({ first: links.first, count: 0, number: 1 }))
+    assert.ok(empty.includes('No items'))
+    assert.equal(empty.includes('undefined'), false)
+    assert.equal(empty.includes('1–0'), false)
+    const single = clean(collectionNavigation({ ...links, count: 1, number: 3, start: 7, end: 7 }))
+    assert.ok(single.includes('Item 7'))
+    assert.equal(single.includes('7–7'), false)
+  })
+
   test('cursor URLs remain escaped data', () => {
     const next = '?pageAfter=" onmouseover="alert(1)&lang=de'
     const html = clean(collectionNavigation({ ...links, count: 1, next }))
@@ -298,15 +312,63 @@ describe('Collection pagination', () => {
     const second = await page(query, parameters(first.pagination.next))
     const third = await page(query, parameters(second.pagination.next))
     assert.deepEqual([...ids(first), ...ids(second), ...ids(third)], members)
+    assert.deepEqual([first, second, third].map(({ pagination: p }) => [p.number, p.start, p.end]), [[1, 1, 3], [2, 4, 6], [3, 7, 8]])
+    assert.equal(parameters(first.pagination.next).collectionPage, '2')
     assert.equal(first.pagination.previous, undefined)
     assert.equal(third.pagination.next, undefined)
-    assert.deepEqual(ids(await page(query, parameters(third.pagination.previous))), ids(second))
+    const backToSecond = await page(query, parameters(third.pagination.previous))
+    assert.deepEqual(ids(backToSecond), ids(second))
+    assert.deepEqual([backToSecond.pagination.number, backToSecond.pagination.start, backToSecond.pagination.end], [2, 4, 6])
     const backToFirst = await page(query, parameters(second.pagination.previous))
     assert.deepEqual(ids(backToFirst), ids(first))
     assert.equal(backToFirst.pagination.previous, undefined)
+    assert.equal(backToFirst.pagination.number, 1)
+    assert.equal(parameters(third.pagination.first).collectionPage, undefined)
+    assert.equal(parameters(third.pagination.download).collectionPage, undefined)
     assert.ok(calls.filter(call => call.sparql.includes('SELECT ?member')).every(call => call.sparql.endsWith('LIMIT 4')))
     assert.ok(calls.every(call => !call.sparql.includes('DESCRIBE') && !call.sparql.includes('OFFSET')))
     assert.ok(calls.every(call => call.options.headers.cookie === 'endpointName=test'))
+  })
+
+  test('legacy cursor-only URLs retain data and a count without invented position', async () => {
+    const { query } = fixture()
+    const first = await page(query)
+    const params = parameters(first.pagination.next)
+    delete params.collectionPage
+    const legacy = await page(query, params)
+    assert.deepEqual(ids(legacy), members.slice(3, 6))
+    assert.equal(legacy.pagination.count, 3)
+    assert.equal(legacy.pagination.number, undefined)
+    assert.equal(legacy.pagination.start, undefined)
+    assert.equal(legacy.pagination.end, undefined)
+    assert.equal(parameters(legacy.pagination.next).collectionPage, undefined)
+    assert.equal(parameters(legacy.pagination.previous).collectionPage, undefined)
+    assert.ok(collectionNavigation(legacy.pagination).replace(/<!--[\s\S]*?-->/g, '').includes('3 shown'))
+  })
+
+  test('position is display state and does not change data queries or add counting', async () => {
+    const { query, calls } = fixture()
+    const initial = await page(query)
+    const params = parameters(initial.pagination.next)
+    let start = calls.length
+    const normal = await page(query, params)
+    const normalQueries = calls.slice(start).map(call => call.sparql)
+    start = calls.length
+    const changed = await page(query, { ...params, collectionPage: '17' })
+    assert.deepEqual(ids(normal), ids(changed))
+    assert.deepEqual(calls.slice(start).map(call => call.sparql), normalQueries)
+    assert.ok(normalQueries.every(sparql => !/COUNT\s*\(|OFFSET/i.test(sparql)))
+  })
+
+  test('rejects malformed or unsafe display positions before membership queries', async () => {
+    const { query, calls } = fixture()
+    for (const collectionPage of ['', '0', '-1', '01', '1.5', '1e2', 'Infinity', '9007199254740991', '9'.repeat(1000), ['1', '2'], {}]) {
+      await assert.rejects(page(query, { collectionPage }, { isCollection: true }), { statusCode: 400 })
+    }
+    assert.equal(calls.length, 0)
+    const first = await page(query, { collectionPage: '17' })
+    assert.equal(first.pagination.number, 1, 'No cursor always starts at the beginning')
+    assert.equal(first.pagination.start, 1)
   })
 
   test('preview rewriting changes displayed terms but not the canonical page cursor', async () => {
