@@ -7,9 +7,17 @@ on:
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 
+permissions:
+  contents: read
+
 jobs:
+  validate:
+    uses: ./.github/workflows/test.yaml
+    secrets: inherit
+
   release:
     name: Release
+    needs: validate
     runs-on: ubuntu-latest
 
     permissions:
@@ -27,7 +35,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "lts/*"
+          node-version: "22"
           cache: npm
 
       # Trusted publishing requires npm >= 11.5.1; do not rely on bundled npm.

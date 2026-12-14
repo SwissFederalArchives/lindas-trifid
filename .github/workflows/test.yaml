@@ -1,16 +1,15 @@
 name: Run Tests
 
 on:
-  push:
-    branches:
-      - "**"
-    tags:
-      - "**"
   pull_request:
     branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
