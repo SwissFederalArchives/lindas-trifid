@@ -3,6 +3,7 @@ import { DEFAULT_LABEL_PROPERTIES } from '@lindas/rdf-entity-webcomponent/src/bu
 import { getLabel } from '@lindas/rdf-entity-webcomponent/src/builder/labels.js'
 import { ns } from '@lindas/rdf-entity-webcomponent/src/namespaces.js'
 import rdf from '@lindas/env'
+import * as sharedRenderer from '@lindas/rdf-entity-webcomponent'
 import { LabelLoader } from './labels/labelLoader.js'
 import { LabelStore } from './labels/labelStore.js'
 import { TrifidResourceDescription } from './web-component/TrifidResourceDescription.js'
@@ -36,9 +37,17 @@ const toBoolean = (val) => {
  * Render HTML.
  */
 const createEntityRenderer = ({ options = {}, logger, query }) => {
+  if (options.literalFormatting !== undefined && options.literalFormatting !== null && options.literalFormatting !== false) {
+    if (typeof sharedRenderer.validateLiteralFormatting !== 'function') {
+      throw new Error('literalFormatting requires a release of @lindas/rdf-entity-webcomponent with literal formatting support')
+    }
+    sharedRenderer.validateLiteralFormatting(options.literalFormatting)
+  }
   return async (req, { dataset, rewriteResponse, replaceIri, entityRoot, headers, signal }) => {
-    const currentLanguage = req.session.get('currentLanguage') || req.session.get('defaultLanguage') || 'en'
+    const currentLanguage = req.query.lang || req.session.get('currentLanguage') || req.session.get('defaultLanguage') || 'en'
     const rendererConfig = { ...DEFAULTS, ...options }
+    // Reuse the host's existing language selection; there is no formatting locale map.
+    rendererConfig.locale = currentLanguage
 
     // Honor parameters in the request
     if (req.query.technicalCues !== undefined) {

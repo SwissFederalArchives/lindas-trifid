@@ -62,6 +62,7 @@ jobs:
           packages/entity-renderer/test/contention.test.js
           packages/entity-renderer/test/deadline.test.js
           packages/entity-renderer/test/label-store.test.js
+          packages/entity-renderer/test/literal-formatting.test.js
           packages/entity-renderer/test/stream-ntriples.test.js
           packages/entity-renderer/test/collection-page.test.js
           packages/entity-renderer/test/observation-download.test.js
