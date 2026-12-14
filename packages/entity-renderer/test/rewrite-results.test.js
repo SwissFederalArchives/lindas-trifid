@@ -5,6 +5,8 @@ import { describe, it } from 'node:test'
 import { Readable } from 'node:stream'
 import rdf from '@lindas/env'
 import { parsers } from '@rdfjs/formats-common'
+import { Store } from 'oxigraph'
+import { performOxigraphQuery } from '@lindas/trifid-handler-fetch/lib/query.js'
 
 import factory from '../index.js'
 
@@ -36,6 +38,10 @@ const replacements = (text, options) => {
 const createHandler = async (overrides = {}, behavior = {}) => {
   const calls = []
   const errors = []
+  const labels = new Store()
+  labels.load(`GRAPH <https://example.test/labels> {
+    ${behavior.labels || `<${foreign}> <http://schema.org/name> "Culture resource" .`}
+  }`, { format: 'application/trig' })
   const query = async (sparql, options = {}) => {
     calls.push({ sparql, options })
     if (options.ask) return !behavior.missing && sparql.includes(`<${behavior.storedIri || canonical}>`)
@@ -48,7 +54,7 @@ const createHandler = async (overrides = {}, behavior = {}) => {
       return [{ p: rdf.namedNode('http://schema.org/name'), o: rdf.literal('Zurich', 'en'), g: rdf.namedNode(replacements(graph, options)) }]
     }
     const text = sparql.includes('VALUES ?uri')
-      ? `<${foreign}> <http://schema.org/name> "Culture resource" .`
+      ? (await performOxigraphQuery(labels, sparql)).response
       : behavior.fixture || fixture
     return { contentType: 'application/n-triples', response: Readable.from([replacements(text, options)]) }
   }
@@ -98,6 +104,48 @@ const createHandler = async (overrides = {}, behavior = {}) => {
 }
 
 describe('rewriteResults', () => {
+  for (const { name, config, storedPrefix, displayedPrefix, requestOptions = {} } of [
+    { name: 'TEST-prefixed responses', config: {}, storedPrefix: 'https://ld.admin.ch/', displayedPrefix: 'https://test.ld.admin.ch/' },
+    { name: 'canonical responses', config: { rewriteResults: false }, storedPrefix: 'https://ld.admin.ch/', displayedPrefix: 'https://ld.admin.ch/' },
+    { name: 'exact stored TEST identifiers', config: { rewrite: false }, storedPrefix: 'https://test.ld.admin.ch/', displayedPrefix: 'https://test.ld.admin.ch/' },
+    { name: 'custom base paths and ports', config: { datasetBaseUrl: 'https://canonical.example/dataset/' }, storedPrefix: 'https://canonical.example/dataset/', displayedPrefix: 'https://preview.example:8443/', requestOptions: { hostname: 'preview.example', port: '8443' } },
+  ]) {
+    it(`loads same-namespace and unrelated labels with ${name}`, async () => {
+      const schemaClass = 'https://schema.ld.admin.ch/LindasDataset'
+      const unrelated = [
+        [schemaClass, 'LINDAS Dataset'],
+        ['https://test.ld.admin.ch.evil.invalid/resource', 'Other host'],
+        ['https://other.example/https://test.ld.admin.ch/embedded', 'Embedded URL'],
+        ['urn:example:external', 'URN label'],
+      ]
+      const subject = `${storedPrefix}canton/1`
+      const member = `${storedPrefix}district/112#detail`
+      const description = `
+        <${subject}> <http://schema.org/name> "Zurich"@en .
+        <${subject}> <http://schema.org/about> <${member}> ${unrelated.map(([iri]) => `, <${iri}>`).join('')} .
+      `
+      const { request, calls } = await createHandler(config, {
+        storedIri: subject,
+        fixture: description,
+        labels: [[member, 'District label'], ...unrelated].map(([iri, label]) =>
+          `<${iri}> <http://www.w3.org/2000/01/rdf-schema#label> "${label}" .`).join('\n'),
+      })
+      const response = await request('text/html', requestOptions)
+      strictEqual(response.status, 200)
+      const page = JSON.parse(response.body)
+      strictEqual(page.entityUrl, `${displayedPrefix}canton/1`)
+      for (const [iri, label] of [[`${displayedPrefix}district/112#detail`, 'District label'], ...unrelated]) {
+        ok(page.dataset.includes(label), `Missing label: ${label}`)
+        ok(page.dataset.includes(`href="${iri}"`), `Changed link: ${iri}`)
+      }
+      const queries = calls.filter(call => call.sparql.includes('VALUES ?uri'))
+      strictEqual(queries.length, 1)
+      ok(queries[0].sparql.includes(`<${member}>`))
+      for (const [iri] of unrelated) ok(queries[0].sparql.includes(`<${iri}>`), `Changed lookup: ${iri}`)
+      strictEqual(queries[0].sparql.includes('<https://ld.admin.ch/LindasDataset>'), false)
+    })
+  }
+
   it('preserves legacy response rewriting by default', async () => {
     const { request } = await createHandler()
     const response = await request()
@@ -155,6 +203,24 @@ describe('rewriteResults', () => {
     const response = await request('text/html')
     strictEqual(response.status, 302)
     strictEqual(response.location, target)
+  })
+
+  it('retains TEST-prefixed redirect targets when response rewriting is enabled', async () => {
+    const { request } = await createHandler({}, { redirect: 'https://ld.admin.ch/canton/2' })
+    const response = await request('text/html')
+    strictEqual(response.status, 302)
+    strictEqual(response.location, 'https://test.ld.admin.ch/canton/2')
+  })
+
+  it('retains explicit and request-origin additional response rewrites', async () => {
+    for (const replace of ['https://preview.example/', undefined]) {
+      const { request } = await createHandler({ additionalRewrites: [{ find: 'https://culture.ld.admin.ch/', replace }] })
+      const response = await request()
+      strictEqual(response.status, 200)
+      ok(response.body.includes(`<${preview}>`))
+      ok(response.body.includes(`<${replace || 'https://test.ld.admin.ch/'}resource/1>`))
+      strictEqual(response.body.includes(`<${foreign}>`), false)
+    }
   })
 
   it('finds schema:URL redirects on the canonical HTML root', async () => {
