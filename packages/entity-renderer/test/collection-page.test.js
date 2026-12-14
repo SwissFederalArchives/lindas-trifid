@@ -83,7 +83,8 @@ describe('Collection navigation presentation', () => {
       if (next) assert.ok(html.includes('href="?lang=de&amp;pageAfter=next-cursor"'))
       assert.equal(html.includes('format=nt'), false)
       assert.equal(html.includes('<p>'), false)
-      const visible = html.match(/<nav[\s\S]*?<\/nav>/)[0].replace(/<[^>]*>/g, '').replace(/\s+/g, '')
+      const navHtml = html.match(/<nav[\s\S]*?<\/nav>/)[0]
+      const visible = new DOMParser().parseFromString(navHtml, 'text/html').body.textContent.replace(/\s+/g, '')
       assert.equal(visible, name === 'empty' ? 'Noitems' : '‹3shown›')
     })
   }
