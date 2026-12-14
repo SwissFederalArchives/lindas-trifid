@@ -56,7 +56,17 @@ describe('Collection navigation presentation', () => {
     next: '?lang=de&pageAfter=next-cursor',
     download: '?lang=de&format=nt',
   }
-  const clean = html => html.replace(/<!--[\s\S]*?-->/g, '')
+  const clean = (html) => {
+    let previous
+    let current = html
+
+    do {
+      previous = current
+      current = current.replace(/<!--[\s\S]*?-->/g, '')
+    } while (current !== previous)
+
+    return current
+  }
 
   for (const [name, previous, next] of [
     ['first', undefined, links.next],
