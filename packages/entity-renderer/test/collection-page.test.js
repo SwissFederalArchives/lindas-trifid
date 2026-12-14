@@ -361,7 +361,13 @@ describe('Collection pagination', () => {
     assert.equal(legacy.pagination.end, undefined)
     assert.equal(parameters(legacy.pagination.next).collectionPage, undefined)
     assert.equal(parameters(legacy.pagination.previous).collectionPage, undefined)
-    assert.ok(collectionNavigation(legacy.pagination).replace(/<!--[\s\S]*?-->/g, '').includes('3 shown'))
+    let navigation = collectionNavigation(legacy.pagination)
+    let previousNavigation
+    do {
+      previousNavigation = navigation
+      navigation = navigation.replace(/<!--[\s\S]*?-->/g, '')
+    } while (navigation !== previousNavigation)
+    assert.ok(navigation.includes('3 shown'))
   })
 
   test('position is display state and does not change data queries or add counting', async () => {
