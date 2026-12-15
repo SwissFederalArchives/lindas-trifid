@@ -1,6 +1,6 @@
 {
   "name": "@lindas/trifid-entity-renderer",
-  "version": "7.2.1",
+  "version": "7.3.0",
   "type": "module",
   "description": "Renders a RDF entity in Trifid",
   "main": "index.js",
