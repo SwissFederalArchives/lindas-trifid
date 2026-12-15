@@ -1,4 +1,5 @@
 import rdf from '@lindas/env'
+import * as sharedRenderer from '@lindas/rdf-entity-webcomponent'
 
 const stringDatatypes = new Set([
   'http://www.w3.org/2001/XMLSchema#string',
@@ -27,6 +28,7 @@ const emptyPointer = new LabelPointer()
  */
 export class LabelStore {
   constructor(options = {}) {
+    this.filterLanguages = options.filterLanguages ? sharedRenderer.createLiteralLanguageFilter(options) : undefined
     this.languages = [...(options.highlightLanguage ? [options.highlightLanguage] : (options.preferredLanguages ?? [])), '*'].map(language => language.toLowerCase())
     this.subjects = rdf.termMap()
   }
@@ -49,8 +51,14 @@ export class LabelStore {
         properties = new Map()
         this.subjects.set(subject, properties)
       }
-      const rank = this.rank(object.language)
       const previous = properties.get(predicate.value)
+      if (this.filterLanguages) {
+        // Reuse HTML's selection policy while retaining only the winning label.
+        const selected = this.filterLanguages(previous ? [previous.term, object] : [object])
+        properties.set(predicate.value, { term: selected.find(term => term.language) || selected[0] })
+        continue
+      }
+      const rank = this.rank(object.language)
       // First literal wins within the selected language. A later exact language
       // outranks an earlier regional fallback, matching Clownface's selection.
       if (!previous || rank < previous.rank) properties.set(predicate.value, { term: object, rank })

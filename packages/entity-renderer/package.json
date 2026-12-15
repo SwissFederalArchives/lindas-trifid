@@ -38,7 +38,7 @@
     "@lindas/trifid-core": "^7.1.9",
     "@lindas/env": "^3.0.1",
     "@lindas/prefixes": "^2.4.0",
-    "@lindas/rdf-entity-webcomponent": "^4.9.0"
+    "@lindas/rdf-entity-webcomponent": "^4.10.0"
   },
   "devDependencies": {
     "@rdfjs/types": "^2.0.1",
