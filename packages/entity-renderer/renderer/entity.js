@@ -82,9 +82,17 @@ const createEntityRenderer = ({ options = {}, logger, query, requireRowControls 
     if (req.query.lang) {
       rendererConfig.preferredLanguages = [
         req.query.lang,
-        ...DEFAULTS.preferredLanguages,
+        ...rendererConfig.preferredLanguages,
       ]
+      try {
+        sharedRenderer.createLiteralLanguageFilter({ ...rendererConfig, filterLanguages: true })
+      } catch (error) {
+        error.statusCode = 400
+        throw error
+      }
     }
+    // Only an explicit URL language filters content; session locale still formats values.
+    rendererConfig.filterLanguages = !!req.query.lang
 
     rendererConfig.highlightLanguage =
       req.query.highlightLanguage ||

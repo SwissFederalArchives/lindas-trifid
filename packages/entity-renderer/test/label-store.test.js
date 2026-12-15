@@ -94,6 +94,31 @@ describe('LabelStore', () => {
     }
   })
 
+  test('filtered snapshots match full local labels across fallback orders and batch boundaries', () => {
+    const subject = rdf.namedNode('https://example.org/member')
+    const property = rdf.ns.schema.name
+    for (const [preferredLanguages, languages, expectedLanguage] of [
+      [['de', 'fr', 'en'], ['en', 'fr'], 'fr'],
+      [['de-CH', 'en'], ['en', 'de'], 'de'],
+      [['de', 'fr'], ['it', 'en'], 'en'],
+      [['de', 'fr'], ['', 'fr'], 'fr'],
+      [['de'], ['de-CH', 'de']],
+    ]) {
+      for (const order of [languages, [...languages].reverse()]) {
+        const quads = order.map(language => rdf.quad(subject, property, rdf.literal(`Name ${language}`, language)))
+        const options = { filterLanguages: true, preferredLanguages, highlightLanguage: 'it', labelProperties: [property] }
+        const cf = rdf.clownface({ dataset: rdf.dataset(quads), term: subject })
+        const expected = getLabel(cf, options)
+        if (expectedLanguage) assert.equal(expected.language, expectedLanguage)
+        const labels = new LabelStore(options)
+        for (const quad of quads) labels.addAll([quad])
+        const empty = rdf.clownface({ dataset: rdf.dataset(), term: subject })
+        assert.deepEqual(getLabel(empty, { ...options, externalLabels: labels }), expected)
+        assert.equal(labels.subjects.get(subject).size, 1)
+      }
+    }
+  })
+
   test('local labels retain priority and label stores do not cross requests', () => {
     const subject = rdf.namedNode('https://example.org/member')
     const predicate = rdf.ns.schema.name
